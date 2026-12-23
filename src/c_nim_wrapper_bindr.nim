@@ -4,9 +4,9 @@
 # | Public exports for core parsing helpers.       |
 # ==================================================
 
-import c_nim_wrapper_bindr/types
-import c_nim_wrapper_bindr/level1/tokenizer
-import c_nim_wrapper_bindr/level1/utils
+import protocols/types
+import protocols/level1/tokenizer
+import protocols/level1/utils
 
 export types
 export tokenizer

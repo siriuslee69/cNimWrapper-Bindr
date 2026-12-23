@@ -12,3 +12,15 @@ iron/iron_config.md
 .iron/.local*
 !.iron/.local*.template
 
+
+# migration top-up 2026-11-20
+build/
+builds/
+nimcache*/
+*.exe
+*.trash
+.otter/
+.local/
+
+# built program in the repo root
+/c_nim_wrapper_bindr

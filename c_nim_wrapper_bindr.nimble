@@ -34,7 +34,7 @@ task build_openssl, "Build OpenSSL 3 and generate wrapper":
   let outFile = toSlashPath(joinPath(buildRootRel, "openssl", "openssl_sha_wrapper.nim"))
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nim r tools/build_openssl.nim"
-  exec "nim c -r c_nim_wrapper_bindr.nim submodules/openssl/include/openssl/sha.h " & outFile
+  exec "nim c -r c_nim_wrapper_bindr.nim submodules/openssl/include/openssl/sha.h " & outFile & " --contract src/contracts/openssl_sha.nim.inc"
 
 task build_libsodium, "Build libsodium and generate wrapper":
   let combinedHeader = toSlashPath(joinPath(buildRootRel, "libsodium", "sodium_combined.h"))
@@ -42,7 +42,7 @@ task build_libsodium, "Build libsodium and generate wrapper":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nim r tools/build_libsodium.nim"
   exec "nim r tools/prepare_libsodium_header.nim"
-  exec "nim c -r c_nim_wrapper_bindr.nim " & combinedHeader & " " & outFile
+  exec "nim c -r c_nim_wrapper_bindr.nim " & combinedHeader & " " & outFile & " --contract src/contracts/sodium_sha.nim.inc"
 
 task build_liboqs, "Build liboqs and generate wrapper":
   let combinedHeader = toSlashPath(joinPath(buildRootRel, "liboqs", "oqs_full_combined.h"))
@@ -50,7 +50,7 @@ task build_liboqs, "Build liboqs and generate wrapper":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nim r tools/build_liboqs.nim"
   exec "nim r tools/prepare_liboqs_header.nim"
-  exec "nim c -r c_nim_wrapper_bindr.nim " & combinedHeader & " " & outFile
+  exec "nim c -r c_nim_wrapper_bindr.nim " & combinedHeader & " " & outFile & " --contract src/contracts/oqs_common.nim.inc"
 
 task build_c_repos_basic, "Build C test repos without OpenSSL":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
@@ -84,55 +84,55 @@ task start, "Fetch submodules and build test wrappers":
   exec "nimble build_c_repos_basic"
   exec "nimble build_repos_basic"
 
-task test_functionality, "Run tokenizer and utils tests":
+task test_functionality, "Run tokenizer and utils evaluation/tests":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
-  exec "nim c -r --path:. tests/functionality/test_tokenizer.nim"
-  exec "nim c -r --path:. tests/functionality/test_utils.nim"
-  exec "nim c -r --path:. tests/functionality/test_parsers.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_tokenizer.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_utils.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_parsers.nim"
 
-task test_realworld, "Run real-world wrapper tests":
+task test_realworld, "Run real-world wrapper evaluation/tests":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nimble build_c_repos_basic"
   exec "nimble build_repos_basic"
-  exec "nim c -r tests/realworld/tiny_aes_c_runner.nim"
-  exec "nim c -r tests/realworld/blake2_ref_runner.nim"
-  exec "nim c -r tests/realworld/libsodium_runner.nim"
-  exec "nim c -r tests/realworld/liboqs_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/tiny_aes_c_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/blake2_ref_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/libsodium_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/liboqs_runner.nim"
 
-task test_realworld_all, "Run all real-world wrapper tests":
+task test_realworld_all, "Run all real-world wrapper evaluation/tests":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nimble build_c_repos_all"
   exec "nimble build_repos_all"
-  exec "nim c -r tests/realworld/tiny_aes_c_runner.nim"
-  exec "nim c -r tests/realworld/blake2_ref_runner.nim"
-  exec "nim c -r tests/realworld/openssl3_runner.nim"
-  exec "nim c -r tests/realworld/libsodium_runner.nim"
-  exec "nim c -r tests/realworld/liboqs_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/tiny_aes_c_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/blake2_ref_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/openssl3_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/libsodium_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/liboqs_runner.nim"
 
-task test_all, "Run all tests":
+task test_all, "Run all evaluation/tests":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nimble build_c_repos_basic"
   exec "nimble build_repos_basic"
-  exec "nim c -r --path:. tests/functionality/test_tokenizer.nim"
-  exec "nim c -r --path:. tests/functionality/test_utils.nim"
-  exec "nim c -r --path:. tests/functionality/test_parsers.nim"
-  exec "nim c -r tests/realworld/tiny_aes_c_runner.nim"
-  exec "nim c -r tests/realworld/blake2_ref_runner.nim"
-  exec "nim c -r tests/realworld/libsodium_runner.nim"
-  exec "nim c -r tests/realworld/liboqs_runner.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_tokenizer.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_utils.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_parsers.nim"
+  exec "nim c -r evaluation/tests/realworld/tiny_aes_c_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/blake2_ref_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/libsodium_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/liboqs_runner.nim"
 
 task test_all_full, "Run all tests including OpenSSL":
   exec "nim r tools/ensure_env.nim -- --submodules --builddirs"
   exec "nimble build_c_repos_all"
   exec "nimble build_repos_all"
-  exec "nim c -r --path:. tests/functionality/test_tokenizer.nim"
-  exec "nim c -r --path:. tests/functionality/test_utils.nim"
-  exec "nim c -r --path:. tests/functionality/test_parsers.nim"
-  exec "nim c -r tests/realworld/tiny_aes_c_runner.nim"
-  exec "nim c -r tests/realworld/blake2_ref_runner.nim"
-  exec "nim c -r tests/realworld/openssl3_runner.nim"
-  exec "nim c -r tests/realworld/libsodium_runner.nim"
-  exec "nim c -r tests/realworld/liboqs_runner.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_tokenizer.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_utils.nim"
+  exec "nim c -r --path:. evaluation/tests/functionality/test_parsers.nim"
+  exec "nim c -r evaluation/tests/realworld/tiny_aes_c_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/blake2_ref_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/openssl3_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/libsodium_runner.nim"
+  exec "nim c -r evaluation/tests/realworld/liboqs_runner.nim"
 
 task autopush, "Add, commit, and push with message from iron/progress.md":
   let path = "iron/progress.md"
@@ -186,3 +186,6 @@ requires "nim >= 1.6.0", "owlkettle >= 3.0.0", "illwill >= 0.4.0"
 
 
 
+
+task test_contracts, "Run safe consumer integration tests under ARC and ORC":
+  exec "bash evaluation/tests/contracts/run.sh"

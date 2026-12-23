@@ -14,6 +14,30 @@ Quick start
 nim c -r c_nim_wrapper_bindr.nim <input.h> <output.nim>
 ```
 
+The default generator accepts plain int/void prototypes and emits Nim int operations with checked narrowing and serialized calls. Other signatures require a reviewed contract.
+Built-in contracts cover AES-128 block, CBC and CTR operations (tiny-AES-c),
+BLAKE2s-256 (BLAKE2), buffer ownership and SHA-256 (OpenSSL), SHA-256 and
+constant-time equality/zeroing (libsodium), and secure comparison (liboqs). Bindr recognizes the
+reviewed header contents with either LF or CRLF line endings.
+
+For another header, pass `--contract path/to/adapter.nim` after the output
+path. This file is trusted Nim source appended to the private declarations.
+Export the Nim operations consumers may call. For a zero-argument constructor, a single declaration such as `bindrOwnedApi(NativeBuffer, newNativeBuffer, BUF_MEM_new, BUF_MEM_free)` generates an exclusive owner and its constructor. The adapter can use
+`bindrOwn(constructor(), cleanup)` to adopt a native resource and
+`bindrBorrow(owner)` during synchronous calls. It must enforce the library's
+length, lifetime and threading rules. The OpenSSL adapter demonstrates a
+move-only public owner. Consumers can use `var buf = newNativeBuffer()` and
+`buf.resize(128)` without cleanup code. Link against the same ABI and build
+options as the header. The AES adapter compiles against the input header.
+
+A header outside these supported forms requires a contract. Pass `--raw` explicitly for
+legacy low-level generation. The parser examples below describe raw mode.
+Run `nimble test_contracts` with OpenSSL libcrypto and libsodium available.
+Set `BINDR_SANITIZE=1` for AddressSanitizer and UndefinedBehaviorSanitizer.
+Set `BINDR_LIBOQS` to a matching liboqs shared library to include its secure-comparison checks.
+The harness accepts absolute library paths in `BINDR_LIBCRYPTO` and
+`BINDR_LIBSODIUM`.
+
 This writes:
 - `output.nim` (bindings)
 - `output.debug.json` (debug markers and collisions)
@@ -262,6 +286,3 @@ Nimble tasks
 - `nimble test_all`
 - `nimble setup`
 - `nimble start`
-
-
-
