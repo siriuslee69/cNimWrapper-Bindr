@@ -86,6 +86,7 @@ proc readRegistry*(path: string, known: HashSet[string]): Contract {.role: truth
   proc commands(): seq[tuple[name, ret, codes: string, P: seq[VkParam]]] =
     for c in root.findAll("command"):
       if c.child("proto") == nil: continue
+      if c.attr("api").len > 0 and "vulkan" notin c.attr("api").split(','): continue    # the safety-critical twin
       let n = c.child("proto").child("name").innerText
       if n notin known: continue
       var A: seq[VkParam] = @[]
