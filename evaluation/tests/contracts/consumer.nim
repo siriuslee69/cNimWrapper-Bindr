@@ -9,7 +9,7 @@ proc hex(data: openArray[byte]): string =
 static:
   doAssert not declared(AES_ctx)
   doAssert not declared(BUF_MEM_free)
-  doAssert not declared(bindrBorrow)
+  doAssert not declared(bindrRaw)
   doAssert not declared(blake2s)
   doAssert not compiles(encryptBlock([byte 1], [byte 2]))
 

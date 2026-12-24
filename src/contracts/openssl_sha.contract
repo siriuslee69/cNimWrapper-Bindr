@@ -1,0 +1,2 @@
+threads any
+fn SHA256(d: in[n], md: out[32]) -> nonnil as sha256Digest

@@ -1,0 +1,12 @@
+# What kitchen.h does not say.
+threads any
+owner Oven = k_oven_new -> k_oven_free
+owner Pan in Oven = k_pan_create -> k_pan_destroy
+fn k_pan_create(name: text) as newPan
+fn k_oven_heat(oven: exclusive Oven) -> zero as heat
+fn k_oven_temperature(oven: borrow Oven) as temperature
+fn k_pan_name(pan: borrow Pan) -> text as name
+fn k_sum(values: in[count], total: out) -> zero as sum
+fn k_scale(values: inout[count] align 16) as scale
+fn k_mix(a: in[n], b: in[n], out: out[n]) -> zero as mix
+fn k_orders(items: list[count]) -> zero as orders

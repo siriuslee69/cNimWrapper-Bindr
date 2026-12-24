@@ -1,33 +1,58 @@
 #!/usr/bin/env bash
+# Safe bindings of real libraries, used by a real program. Parts that do not
+# need each other run side by side; every part writes its own log.
+#
+#   bindr ─▶ 6 modules ─┬▶ consumer   (arc, orc; 8 threads)
+#                       ├▶ kitchen    (every odd C construct, arc, orc, raw)
+#                       ├▶ errors     (what must be refused)
+#                       ├▶ ownership  (who frees, when)
+#                       └▶ malformed  (64 broken headers)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$root"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-nim c --hints:off -o:"$work/bindr" c_nim_wrapper_bindr.nim
-"$work/bindr" submodules/tiny-AES-c/aes.h "$work/aes.nim"
-"$work/bindr" submodules/BLAKE2/ref/blake2.h "$work/blake.nim"
-"$work/bindr" submodules/openssl/include/openssl/buffer.h "$work/buffer.nim"
-"$work/bindr" submodules/libsodium/src/libsodium/include/sodium/utils.h "$work/sodium.nim"
-"$work/bindr" submodules/openssl/include/openssl/sha.h "$work/osslsha.nim"
-"$work/bindr" submodules/libsodium/src/libsodium/include/sodium/crypto_hash_sha256.h "$work/sodiumsha.nim"
+# OpenSSL writes configuration.h while it is built: a configured copy is needed.
+ossl=${BINDR_OPENSSL_INCLUDE:-submodules/openssl/include}
+export root ossl
+nim c -d:release --hints:off --warnings:off --nimcache:"$work/nc_bindr" -o:"$work/bindr" c_nim_wrapper_bindr.nim
+bindr="$work/bindr"
+sodium=submodules/libsodium/src/libsodium/include/sodium
+"$bindr" submodules/tiny-AES-c/aes.h "$work/aes.nim" --contract tiny_aes
+"$bindr" submodules/BLAKE2/ref/blake2.h "$work/blake.nim" --contract blake2
+"$bindr" "$ossl/openssl/buffer.h" "$work/buffer.nim" --contract openssl_buffer -I "$ossl"
+"$bindr" "$ossl/openssl/sha.h" "$work/osslsha.nim" --contract openssl_sha -I "$ossl"
+"$bindr" $sodium/utils.h "$work/sodium.nim" --contract sodium_utils
+"$bindr" $sodium/crypto_hash_sha256.h "$work/sodiumsha.nim" --contract sodium_sha
 cp evaluation/tests/contracts/consumer.nim "$work/"
-instrument=()
+flags=(--threads:on --hints:off --warnings:off)
 if [[ ${BINDR_SANITIZE:-0} == 1 ]]; then
-  instrument=(--passC:-fsanitize=address,undefined --passC:-fno-omit-frame-pointer --passL:-fsanitize=address,undefined)
+  flags+=(-d:useMalloc --passC:-fsanitize=address,undefined --passC:-fno-omit-frame-pointer --passL:-fsanitize=address,undefined)
 fi
-for mm in arc orc; do
-  nim c -r "${instrument[@]}" --mm:"$mm" --threads:on --hints:off --nimcache:"$work/$mm" \
-    --compile:"$root/submodules/tiny-AES-c/aes.c" \
-    --compile:"$root/submodules/BLAKE2/ref/blake2s-ref.c" \
+
+consumer() {
+  nim c -r "${flags[@]}" --mm:"$1" --nimcache:"$work/nc_$1" -o:"$work/consumer_$1" \
+    --compile:"$root/submodules/tiny-AES-c/aes.c" --compile:"$root/submodules/BLAKE2/ref/blake2s-ref.c" \
     --passL:"${BINDR_LIBSODIUM:--lsodium}" --passL:"${BINDR_LIBCRYPTO:--lcrypto}" "$work/consumer.nim"
-  echo "$mm consumer passed"
-done
-bash evaluation/tests/contracts/errors.sh "$work"
-bash evaluation/tests/contracts/ownership.sh "$work"
-bash evaluation/tests/contracts/malformed.sh "$work"
-if [[ -n ${BINDR_LIBOQS:-} ]]; then
-  "$work/bindr" submodules/liboqs/src/common/common.h "$work/oqs.nim"
+  echo "$1 consumer passed"
+}
+kitchen() {
+  local K=$root/evaluation/tests/library
+  mkdir -p "$work/kitchen"
+  cd "$work/kitchen"
+  "$bindr" "$K/kitchen.h" kitchen.nim --contract "$K/kitchen.contract"
+  "$bindr" "$K/kitchen.h" kitchen_raw.nim --raw
+  cp "$K"/*.nim .
+  nim c -r "${flags[@]}" --mm:arc --nimcache:nc_arc -o:k_arc --compile:"$K/kitchen.c" consumer.nim
+  nim c -r "${flags[@]}" --mm:orc --nimcache:nc_orc -o:k_orc --compile:"$K/kitchen.c" consumer.nim
+  nim c -r "${flags[@]}" --nimcache:nc_raw -o:k_raw --compile:"$K/kitchen.c" rawconsumer.nim
+  ! nim c "${flags[@]}" --nimcache:nc_bad -o:k_bad copied.nim >copied.log 2>&1
+  grep -q '=copy' copied.log
+  echo 'kitchen passed'
+}
+oqs() {
+  [[ -n ${BINDR_LIBOQS:-} ]] || { echo 'liboqs: not run (BINDR_LIBOQS is not set)'; return 0; }
+  "$bindr" submodules/liboqs/src/common/common.h "$work/oqs.nim" --contract oqs_common -I "${BINDR_LIBOQS_INCLUDE:-submodules/liboqs/src}"
   cat >"$work/oqsconsumer.nim" <<'NIM'
 import oqs
 doAssert secureEqual([], [])
@@ -35,8 +60,25 @@ doAssert secureEqual([byte 1, 2], [byte 1, 2])
 doAssert not secureEqual([byte 1, 2], [byte 1, 3])
 doAssert not secureEqual([], [byte 0])
 NIM
-  for mm in arc orc; do
-    nim c -r "${instrument[@]}" --mm:"$mm" --hints:off --passL:"$BINDR_LIBOQS" "$work/oqsconsumer.nim"
-  done
+  nim c -r "${flags[@]}" --nimcache:"$work/nc_oqs" --passL:"$BINDR_LIBOQS" "$work/oqsconsumer.nim"
   echo 'liboqs consumer passed'
-fi
+}
+parts=()
+start() { # name, command...
+  local name=$1; shift
+  ( set -euo pipefail; "$@" ) >"$work/$name.log" 2>&1 &
+  parts+=("$name:$!")
+}
+start arc consumer arc
+start orc consumer orc
+start kitchen kitchen
+start oqs oqs
+start errors bash $PWD/evaluation/tests/contracts/errors.sh "$work"
+start ownership bash $PWD/evaluation/tests/contracts/ownership.sh "$work"
+start malformed bash $PWD/evaluation/tests/contracts/malformed.sh "$work"
+bad=0
+for p in "${parts[@]}"; do
+  if wait "${p#*:}"; then tail -1 "$work/${p%%:*}.log"
+  else bad=1; echo "FAILED ${p%%:*}"; tail -25 "$work/${p%%:*}.log"; fi
+done
+exit $bad

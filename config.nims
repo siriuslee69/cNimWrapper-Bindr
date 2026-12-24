@@ -11,3 +11,10 @@ elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/preset.nims"):
 else:
   proc applyPreset() = echo "config.nims: Nimble-Tasks/src/preset.nims not found; configs/*.toml ignored."
 applyPreset()
+
+switch("path", thisDir() & "/src")
+if dirExists(thisDir() & "/../Rune-Pragmas/meta"):
+  switch("path", thisDir() & "/../Rune-Pragmas/meta")
+elif dirExists(thisDir() & "/submodules/Rune-Pragmas/meta"):
+  switch("path", thisDir() & "/submodules/Rune-Pragmas/meta")
+switch("threads", "on")

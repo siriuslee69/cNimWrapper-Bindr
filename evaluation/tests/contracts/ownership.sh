@@ -1,53 +1,79 @@
 #!/usr/bin/env bash
+# Who frees, and when: overwritten, moved, thrown out by an exception, given
+# away, dropped on another thread. Called by run.sh with its private folder.
 set -euo pipefail
-work=$1
-cat >"$work/lifetime.h" <<'HEADER'
-void *item_new(void);
-void item_release(void *item);
+bindr=$1/bindr
+work=$1/ownership
+mkdir -p "$work"
+cd "$work"
+cat >items.h <<'HEADER'
+typedef struct item item;
+item *item_new(void);
+void item_release(item *it);
+void item_give(item *it);
 int released(void);
+int home(void);
 void fail_next(void);
 HEADER
-cat >"$work/lifetime.c" <<'C'
+cat >items.c <<'C'
 #include <stdlib.h>
-#include "lifetime.h"
-static int frees, fail;
-void *item_new(void) {
+#include <stdatomic.h>
+#include "items.h"
+struct item { int x; };
+static atomic_int frees, fail;
+static _Thread_local int here;
+item *item_new(void) {
   if (fail) { fail = 0; return NULL; }
-  return malloc(1);
+  here = 1;
+  return calloc(1, sizeof(item));
 }
-void item_release(void *item) {
-  if (!item) abort();
-  ++frees;
-  free(item);
-}
+void item_release(item *it) { if (!it) abort(); if (!here) frees += 1000; ++frees; free(it); }
+void item_give(item *it) { free(it); }
 int released(void) { return frees; }
+int home(void) { return here; }
 void fail_next(void) { fail = 1; }
 C
-cat >"$work/lifetime_api.nim" <<'NIM'
-bindrOwnedApi(Item, newItem, item_new, item_release)
-proc releases*(): int = int(released())
-proc failNextAllocation*() = fail_next()
-NIM
-"$work/bindr" "$work/lifetime.h" "$work/items.nim" --contract "$work/lifetime_api.nim"
-cat >"$work/lifetime_consumer.nim" <<'NIM'
+for rule in any lock one; do
+  mkdir -p $rule
+  printf 'threads %s\nowner Item = item_new -> item_release\nfn item_give(it: take Item) as give\n' $rule > $rule/items.contract
+  "$bindr" items.h $rule/items.nim --contract $rule/items.contract >/dev/null
+  cat >$rule/consumer.nim <<'NIM'
 import items
 proc failInScope() =
   var original = newItem()
   var replacement = newItem()
   replacement = move(original)
-  doAssert releases() == 1
-  raise newException(ValueError, "test exception")
+  doAssert released() == 1
+  raise newException(IOError, "test exception")
 try: failInScope()
-except ValueError: discard
-doAssert releases() == 2
-failNextAllocation()
-try:
-  discard newItem()
-  doAssert false
-except ValueError: discard
-doAssert releases() == 2
+except IOError: discard
+doAssert released() == 2
+fail_next()
+var refused = false
+try: discard newItem()
+except CallError: refused = true
+doAssert refused and released() == 2
+give(newItem())
+doAssert released() == 2, "the C side owns it now"
+
+var mail: Channel[Item]
+proc elsewhere() {.thread.} =
+  var x = mail.recv()
+  doAssert not x.isNil
+mail.open(1)
+var t: Thread[void]
+createThread(t, elsewhere)
+mail.send(newItem())
+joinThread(t)
+when defined(one):
+  # put aside by the other thread, released at home by the next call
+  doAssert home() == 1
+  doAssert released() == 3
+else:
+  doAssert released() in [3, 1003]
+mail.close()
 NIM
-for mm in arc orc; do
-  nim c -r --mm:"$mm" --hints:off --compile:"$work/lifetime.c" "$work/lifetime_consumer.nim"
+  nim c -r -d:$rule --threads:on --mm:$([[ $rule == any ]] && echo arc || echo orc) --hints:off --warnings:off \
+    --nimcache:$rule/nc --compile:items.c $rule/consumer.nim
 done
-echo 'constructor failure, overwritten owner, move and exception cleanup passed'
+echo 'overwritten, moved, thrown, given away and dropped elsewhere passed'

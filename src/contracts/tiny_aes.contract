@@ -1,0 +1,36 @@
+# tiny-AES-c: every call works on memory the caller owns.
+threads any
+# The library has to be built with the key size its header was read with.
+check AES_KEYLEN == 16 && AES_BLOCKLEN == 16
+nim:
+type AesBlock* = array[16, byte]
+
+proc encryptBlock*(key, input: AesBlock): AesBlock =
+  var ctx: AES_ctx
+  AES_init_ctx(addr ctx, unsafeAddr key[0])
+  result = input
+  AES_ECB_encrypt(addr ctx, addr result[0])
+
+proc decryptBlock*(key, input: AesBlock): AesBlock =
+  var ctx: AES_ctx
+  AES_init_ctx(addr ctx, unsafeAddr key[0])
+  result = input
+  AES_ECB_decrypt(addr ctx, addr result[0])
+
+proc cbc(key, iv: AesBlock, data: var openArray[byte], encrypt: bool) =
+  var ctx: AES_ctx
+  if data.len mod 16 != 0: raise newException(ValueError, "CBC input must contain whole AES blocks")
+  if data.len == 0: return
+  AES_init_ctx_iv(addr ctx, unsafeAddr key[0], unsafeAddr iv[0])
+  if encrypt: AES_CBC_encrypt_buffer(addr ctx, addr data[0], csize_t(data.len))
+  else: AES_CBC_decrypt_buffer(addr ctx, addr data[0], csize_t(data.len))
+
+proc encryptCbc*(key, iv: AesBlock, data: var openArray[byte]) = cbc(key, iv, data, true)
+proc decryptCbc*(key, iv: AesBlock, data: var openArray[byte]) = cbc(key, iv, data, false)
+
+proc xcryptCtr*(key, counter: AesBlock, data: var openArray[byte]) =
+  ## One complete message. The caller supplies its initial counter.
+  var ctx: AES_ctx
+  if data.len == 0: return
+  AES_init_ctx_iv(addr ctx, unsafeAddr key[0], unsafeAddr counter[0])
+  AES_CTR_xcrypt_buffer(addr ctx, addr data[0], csize_t(data.len))

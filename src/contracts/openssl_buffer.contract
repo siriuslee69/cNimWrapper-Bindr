@@ -1,0 +1,9 @@
+threads any
+owner NativeBuffer = BUF_MEM_new -> BUF_MEM_free
+fn BUF_MEM_grow_clean(str: exclusive NativeBuffer) as growClean
+nim:
+proc resize*(buffer: var NativeBuffer, length: int) =
+  ## New bytes are zero; bytes that fall away are wiped.
+  if length < 0: raise newException(ValueError, "negative buffer length")
+  if growClean(buffer, length) != csize_t(length):
+    raise newException(ValueError, "OpenSSL could not resize the buffer")

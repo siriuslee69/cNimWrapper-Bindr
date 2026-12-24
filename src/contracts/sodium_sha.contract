@@ -1,0 +1,2 @@
+threads any
+fn crypto_hash_sha256(out: out[32], in: in[inlen]) -> zero as sha256Digest

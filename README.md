@@ -1,288 +1,231 @@
-# cNimWrapper-Bindr
+# 🌊 Bindr (cNimWrapper-Bindr)
 
-WARNING: Use at your own risk. This project is "vibe" coded.
+## Installation
 
-Modular C header wrapper generator for Nim, with small real-world validation harnesses.
-
-This README explains how the parser works, module order, naming rules, and debug output.
-
--------------------------------------------------------------------------------
-Quick start
--------------------------------------------------------------------------------
+NixOS:
 
 ```sh
-nim c -r c_nim_wrapper_bindr.nim <input.h> <output.nim>
+git clone --recurse-submodules https://github.com/siriuslee69/cNimWrapper-Bindr
+cd cNimWrapper-Bindr
+nix-shell -p nim gcc
+nim c -d:release -o:bindr c_nim_wrapper_bindr.nim
 ```
 
-The default generator accepts plain int/void prototypes and emits Nim int operations with checked narrowing and serialized calls. Other signatures require a reviewed contract.
-Built-in contracts cover AES-128 block, CBC and CTR operations (tiny-AES-c),
-BLAKE2s-256 (BLAKE2), buffer ownership and SHA-256 (OpenSSL), SHA-256 and
-constant-time equality/zeroing (libsodium), and secure comparison (liboqs). Bindr recognizes the
-reviewed header contents with either LF or CRLF line endings.
+Windows 11: install Nim (it brings a C compiler), then the same last two lines
+(`-o:bindr.exe`).
 
-For another header, pass `--contract path/to/adapter.nim` after the output
-path. This file is trusted Nim source appended to the private declarations.
-Export the Nim operations consumers may call. For a zero-argument constructor, a single declaration such as `bindrOwnedApi(NativeBuffer, newNativeBuffer, BUF_MEM_new, BUF_MEM_free)` generates an exclusive owner and its constructor. The adapter can use
-`bindrOwn(constructor(), cleanup)` to adopt a native resource and
-`bindrBorrow(owner)` during synchronous calls. It must enforce the library's
-length, lifetime and threading rules. The OpenSSL adapter demonstrates a
-move-only public owner. Consumers can use `var buf = newNativeBuffer()` and
-`buf.resize(128)` without cleanup code. Link against the same ABI and build
-options as the header. The AES adapter compiles against the input header.
+Bindr asks a C compiler to read the header, so `gcc`, `clang` or `cc` must be on
+the PATH (or `--cc NAME`).
 
-A header outside these supported forms requires a contract. Pass `--raw` explicitly for
-legacy low-level generation. The parser examples below describe raw mode.
-Run `nimble test_contracts` with OpenSSL libcrypto and libsodium available.
-Set `BINDR_SANITIZE=1` for AddressSanitizer and UndefinedBehaviorSanitizer.
-Set `BINDR_LIBOQS` to a matching liboqs shared library to include its secure-comparison checks.
-The harness accepts absolute library paths in `BINDR_LIBCRYPTO` and
-`BINDR_LIBSODIUM`.
+## Usage
 
-This writes:
-- `output.nim` (bindings)
-- `output.debug.json` (debug markers and collisions)
-
--------------------------------------------------------------------------------
-High-level pipeline
--------------------------------------------------------------------------------
-
-```
-    C header text
-          |
-          v
-      tokenizer
-          |
-          v
-    parser registry (ordered)
-          |
-          v
-     output lines + debug log
-          |
-          v
-  output.nim + output.debug.json
+```sh
+bindr foo.h foo.nim                                # numbers only: safe without help
+bindr foo.h foo.nim --contract foo.contract        # everything the contract describes
+bindr aes.h aes.nim --contract tiny_aes            # a contract that comes with Bindr
+bindr vulkan.h vulkan.nim --registry vk.xml --table Vulkan --winapi
+bindr foo.h foo.nim --raw                          # every C function as it is, unchecked
+bindr wayland wl.nim wayland.xml xdg-shell.xml     # client side of Wayland protocols
+nimble test                                        # all checks (needs libcrypto, libsodium)
 ```
 
--------------------------------------------------------------------------------
-Module map (what each file does)
--------------------------------------------------------------------------------
+It writes:
 
-Core:
-- `c_nim_wrapper_bindr.nim`: CLI + file I/O; writes debug JSON.
-- `src/types.nim`: token types, parser state, debug entry type.
-- `src/name_mangle.nim`: sanitize identifiers, importc pragmas.
-- `src/level1/tokenizer.nim`: turns C text into flat tokens with line/col.
-- `src/level1/utils.nim`: token helpers and output helpers.
-- `src/level1/debugger.nim`: debug entry collection + JSON writer.
-- `src/level2/parser_core.nim`: runs parsers in order; logs unparsed tokens.
-- `src/level3/type_mapper.nim`: maps C types to Nim types with pointer depth.
-- `src/level5/default_parsers.nim`: parser registry order.
-
-Parsers (each handles one C shape):
-- `src/level2/preprocessor_parser.nim`: consumes non-define/include directives.
-- `src/level2/extern_parser.nim`: consumes `extern "C" { ... }` blocks.
-- `src/level2/include_parser.nim`: `#include` to output marker.
-- `src/level3/define_parser.nim`: `#define` to `const` or `template`.
-- `src/level3/static_const_parser.nim`: `static const` variables with simple init.
-- `src/level3/enum_parser.nim`: `enum` to Nim enum.
-- `src/level4/macro_struct_parser.nim`: `MACRO(struct ...)` wrappers.
-- `src/level3/struct_parser.nim`: `struct` to Nim object.
-- `src/level4/typedef_parser.nim`: `typedef` to Nim alias or object (struct typedefs).
-- `src/level4/function_parser.nim`: function prototypes to `proc`.
-
-Naming + debug helpers:
-- `src/level2/name_registry.nim`: collision resolution + tracking.
-- `src/level1/cast_utils.nim`: strips leading C casts like `((long)0)` in init/defines.
-
--------------------------------------------------------------------------------
-Parser order (exact)
--------------------------------------------------------------------------------
-
-The registry order is important. The default order is:
-
-```
-1) preprocessor_parser  (non-define/include directives)
-2) extern_parser        (extern "C" { ... } blocks)
-3) define_parser        (#define -> const/template)
-4) include_parser       (#include -> comment)
-5) static_const_parser  (static const vars)
-6) enum_parser          (enum -> Nim enum)
-7) macro_struct_parser  (MACRO(struct ...))
-8) struct_parser        (struct -> object)
-9) typedef_parser       (typedef -> distinct pointer or object)
-10) function_parser     (prototype -> proc)
+```text
+  foo.nim           the module
+  foo.report.txt    what was left out, and why
+  foo_layout.nim    (raw modules) sizes and places as asserts, for other platforms
+  foo_inline.c      only when the header has `static inline` functions or the
+                    contract has `check` lines; it is compiled along by itself
 ```
 
-If no parser matches, `parser_core` consumes one token and logs it as `unparsed`.
+Contracts that come with Bindr: `tiny_aes blake2 openssl_buffer openssl_sha
+sodium_sha sodium_utils oqs_common`.
 
--------------------------------------------------------------------------------
-Name mangling and collisions
--------------------------------------------------------------------------------
+---
 
-We sanitize every emitted name, then reserve a unique Nim identifier.
+## What it does
 
-Sanitization rules (in `src/name_mangle.nim`):
-- Strip leading and trailing underscores: `_my_func_` -> `my_func`
-- If invalid or Nim keyword, prefix with `c_`: `type` -> `c_type`
-- Parameters use `p_` prefix or `p{index}` fallback
+A C library comes with a *header*: a list of the functions it has. Bindr reads
+that list and writes a Nim file, so a Nim program can call the library.
 
-Collision rules (in `src/level2/name_registry.nim`):
-1) Try base name (sanitized)
-2) If taken, try kind-specific suffix:
-   - `struct` -> `_str` (ex: `foo_str`)
-   - `typedef` -> `_tyd` (ex: `foo_tyd`)
-3) If still taken, append numeric suffixes (`_1`, `_2`, ...)
+A header leaves things out. It says "give me an address and a number". It does
+not say that the number counts the things at the address, who has to free the
+result, or whether two threads may call at once. Programs crash on exactly these
+three things. We write them down once, in a small text file, and Bindr turns
+them into Nim calls that cannot be used wrongly.
 
-All renamed symbols preserve the original C name via `importc`.
-
-Example:
-```
-// C
-struct blake2s_param__ { ... };
-typedef struct blake2s_param__ blake2s_param;
-
-// Nim (collision resolution)
-type
-  blake2s_param_str* {.importc: "blake2s_param__".} = object ...
-  blake2s_param_tyd* {.importc: "blake2s_param".} = object ...
+```text
+  foo.h ──C compiler──▶ words ──▶ declarations ─┐
+                                                ├─▶ foo.nim ──▶ checked by Nim and
+  foo.contract  or  vk.xml ──▶ facts ───────────┘               by C, then written
 ```
 
--------------------------------------------------------------------------------
-Debug output (output.debug.json)
--------------------------------------------------------------------------------
+**Def. 1 (raw binding).** The C function under its C name, with addresses and
+all. In a safe module these stay private.
+**Def. 2 (contract).** The text file with the facts a header leaves out.
+**Def. 3 (owner).** A Nim object that holds one thing the library made, and gives
+it back by itself. It can be moved but not copied.
+**Def. 4 (exclusive).** "The library changes this object." Nim's `var`: whoever
+has it is the only one, so no lock is needed.
+**Def. 5 (alignment).** An address that is a multiple of 16, 32 or 64. SIMD (one
+instruction that works on 4 to 16 numbers at once) needs that; a wrong address
+stops the program.
 
-Every wrapper run writes a debug JSON file next to the output.
+## The contract
 
-What is logged:
-- `unparsed`: a token was not handled by any parser
-- `skipped`: a directive was intentionally consumed
-  - `preprocessor`: #if/#endif/#pragma/etc (non-define/include)
-  - `extern_block`: `extern "C" {`
-  - `extern_block_end`: closing brace for the extern block
-- `collision`: a name was renamed to avoid duplicate Nim symbols
-- `static_const_*`: static const values we skipped (missing/complex init)
-
-Example entry:
-```json
-{
-  "kind": "collision",
-  "reason": "name_collision",
-  "line": 0,
-  "col": 0,
-  "text": "blake2s_param",
-  "context": "blake2s_param -> blake2s_param_tyd"
-}
+```text
+# foo.contract
+threads any                                     any | lock | one
+owner Oven = k_oven_new -> k_oven_free          who makes it, who frees it
+owner Pan in Oven = k_pan_create -> k_pan_destroy
+fn k_pan_create(name: text) as newPan
+fn k_oven_heat(oven: exclusive Oven) -> zero as heat
+fn k_pan_name(pan: borrow Pan) -> text as name
+fn k_scale(values: inout[count] align 16) as scale
+check K_VERSION >= 3                            a C condition; the build stops if not so
+nim:
+proc twice*(o: var Oven) =                      # the rest is Nim, taken as it is
+  heat(o, 1)
+  heat(o, 1)
 ```
 
-Tip: if you want to audit parser coverage, search for `unparsed` entries.
+```nim
+var oven = newOven(2)
+var pan = newPan(oven, "omelette")    # the pan keeps the oven alive
+heat(oven, 180)                       # raises CallError when C reports a failure
+echo name(pan)
+scale(numbers, 2.0)                   # no copy; the address is checked first
+```                                   
 
--------------------------------------------------------------------------------
-Examples (what gets generated)
--------------------------------------------------------------------------------
+Words for a parameter:
 
-Function prototype:
-```
-// C
-int foo(const uint8_t* in, size_t n);
-
-// Nim
-proc foo*(p_in: ptr uint8, n: csize_t): cint {.importc.}
-```
-
-Struct typedef:
-```
-// C
-typedef struct OQS_KEM { const char * method_name; size_t length_public_key; } OQS_KEM;
-
-// Nim
-type OQS_KEM* {.importc: "OQS_KEM".} = object
-  method_name*: cstring
-  length_public_key*: csize_t
-```
-
-Define -> const:
-```
-// C
-#define AES_BLOCKLEN 16
-
-// Nim
-const AES_BLOCKLEN* = 16
+```text
+  word          C                         Nim
+  ────────────  ────────────────────────  ──────────────────────────────────────────
+  in[n]         const T *p, size_t n      p: openArray[T]    n is filled in
+  out[n]        T *p, size_t n            p: var openArray[T]
+  out[32]       T p[32]                   result: array[32, T]
+  inout[n]      T *p, size_t n            p: var openArray[T]
+  list[n]       uint32_t *n, T *p         result: seq[T]     asks how many, makes
+                                                             room, asks again
+  in            const T *p                p: T
+  out           T *p                      result: T
+  text          const char *p             p: string          no zero inside
+  borrow X      const X *p                p: X               many threads at once
+  exclusive X   X *p                      p: var X           one thread at a time
+  take X        X *p                      p: sink X          C frees it from now on
+  handle        X p                       the bare handle; its owner is elsewhere
+  nil           T *p                      not asked for, always nil
+  ... align 32  behind in/out/inout       ValueError when the address does not fit
 ```
 
-Define -> template:
-```
-// C
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
+Two arrays that name the same count must be equally long. A parameter that is a
+plain number needs no word. A parameter that is an owner's handle counts as
+`borrow`.
 
-// Nim
-template MAX*(a: untyped, b: untyped): untyped =
-  ## C macro: ((a) > (b) ? (a) : (b))
-  discard
-```
+Words for the result (after `->`):
 
-Static const:
-```
-// C
-static const WGPUTextureUsage WGPUTextureUsage_None = 0x0;
-
-// Nim
-const WGPUTextureUsage_None* = 0x0
+```text
+  zero       0 is success, all else raises CallError (code = the number)
+  positive   below 0 raises; the number comes back as `status`
+  nonnil     nil raises
+  truezero   0 is true
+  text       copied into a string
+  own X      a new owner X
+  value      handed on (the default for numbers)
+  ignore     dropped
 ```
 
-Macro-wrapped struct:
+Every line is compared with the header. A function or parameter that is not
+there stops the run, so a new version of the library cannot silently make a
+contract wrong.
+
+## Threads
+
+```text
+  threads any    no lock. borrow = many readers, exclusive = `var` = one writer.
+                 The library must keep no hidden shared state.
+  threads lock   one lock around every call of this library. The default when
+                 there is no contract, because nothing is known.
+  threads one    calls from a second thread raise ValueError. An owner dropped on
+                 another thread is put aside and freed at home by the next call.
 ```
-// C
-BLAKE2_PACKED(struct blake2s_param__ { ... });
 
-// Nim
-type blake2s_param_str* {.importc: "blake2s_param__".} = object
-  ...
+The count inside an owner is atomic (safe to change from several threads at
+once), so a parent may be let go on one thread and its child on another.
+
+## SIMD
+
+- Arrays are passed as address and length. Nothing is copied.
+- `alignedBytes(n)` gives zeroed memory that begins at a multiple of 64.
+- Register types (`__m128`, `__m256i`, `float32x4_t`) keep their C type and
+  travel in registers.
+
+## How C becomes Nim
+
+```text
+  C                               Nim
+  ──────────────────────────────  ───────────────────────────────────────────────
+  enum { A, B = 4 }               const A = 0, B = 4      (a C enum may hold any
+                                                            number, a Nim enum not)
+  typedef struct X {..} Y         Y = object
+  struct X;                       X = object, only used behind `ptr`
+  unsigned a : 3                  a {.bitsize: 3.}: cuint
+  union { int a; float b; };      anon1: a union object with a and b
+  void (*cb)(void *)              proc(..) {.cdecl, gcsafe, raises: [].}
+  int f(const char *, ...)        {.varargs.}
+  #define N (1 << 4)              const N = 16
+  #define F(x) ...                left out, named in the report
+  GL_INT and GLint                GL_INT and GLintT       (one name for Nim)
+  __attribute__((packed))         {.packed.}
 ```
 
-Extern "C":
+After writing, Bindr asks the C compiler for the size of every struct and the
+place of every field, and has Nim compare. When one differs, nothing is written.
+
+## Three ways to load a library
+
+```text
+  (nothing)          the linker finds the functions        --passL:-lfoo
+  --dynlib NAME      opened when the program starts        libEGL.so.1
+  --table Vulkan     loadVulkan(find) fills a table        for OpenGL and Vulkan
 ```
-// C
-#if defined(__cplusplus)
-extern "C" {
-#endif
-...
-#if defined(__cplusplus)
-}
-#endif
+
+## Files
+
+```text
+  c_nim_wrapper_bindr.nim            the command line
+  src/protocols/types.nim            every shared type
+  src/protocols/level0/lexer.nim     text -> words
+  src/protocols/level0/names.nim     names that do not clash
+  src/protocols/level1/preprocess    runs the C compiler, with a time limit
+  src/protocols/level1/constexpr     works out constants
+  src/protocols/level2/cparse        words -> declarations
+  src/protocols/level2/contract      reads x.contract
+  src/protocols/level2/vkregistry    reads vk.xml into a contract
+  src/protocols/level2/wayland       reads Wayland protocol files
+  src/protocols/level3/emit_raw      declarations -> Nim
+  src/protocols/level3/emit_safe     contract -> checked calls
+  src/protocols/level3/layout        sizes and places, asked from both compilers
+  src/protocols/level4/generate      the whole way
+  src/support/*.nim.inc              Nim text put into generated modules
+  src/contracts/                     the contracts that come with Bindr
 ```
-The extern block is skipped and logged in `output.debug.json`.
 
--------------------------------------------------------------------------------
-Test coverage (realworld)
--------------------------------------------------------------------------------
+## 🐦‍🔥 Issue playbook
 
-- `tiny-AES-c`: ECB/CBC/CTR vectors.
-- `BLAKE2`: reference blake2s keyed vector.
-- `libsodium`: SHA256/SHA512/BLAKE2b-256, XChaCha20 stream, AES256-GCM (if available).
-- `liboqs`: KEM roundtrips (Kyber/McEliece), SIG sign/verify (Falcon).
-
-Each runner regenerates the wrapper before building the test binary.
-
-Note: test repos live in git submodules under `submodules/`. See their
-licenses in their respective repositories.
-
--------------------------------------------------------------------------------
-Layout
--------------------------------------------------------------------------------
-
-- `c_nim_wrapper_bindr.nim`: CLI entry point.
-- `src/`: tokenizer, parser registry, parser modules.
-- `tests/functionality/`: unit tests for tokenizer and helpers.
-- `tests/realworld/`: wrapper + validation runners for real C libraries (AES, BLAKE2, libsodium, liboqs).
-- `submodules/`: C repos (submodules).
-- `testBuilds/`: generated wrappers, combined headers, and build artifacts.
-
--------------------------------------------------------------------------------
-Nimble tasks
--------------------------------------------------------------------------------
-
-- `nimble build_repos`
-- `nimble test_functionality`
-- `nimble test_realworld`
-- `nimble test_all`
-- `nimble setup`
-- `nimble start`
+- **"the C compiler refused x.h"**: the header needs another header first. Pass
+  `-I folder`, or write a two-line header that includes both.
+- **"no function here is safe without a contract"**: write one, or use `--raw`.
+- **"x needs a word for parameter 'p'"**: the contract line is not complete.
+- **OpenSSL, `configuration.h` not found**: OpenSSL writes that file while it is
+  built. Use the headers of an installed OpenSSL (`BINDR_OPENSSL_INCLUDE` for the
+  tests).
+- **A program hangs in a call with `threads lock`**: the C library calls back into
+  Nim, and that code calls the library again. Use `threads any` if the library
+  allows it.
+- **A contract is a promise by its author.** `threads any` for a library with
+  hidden state, or a wrong `[n]`, is not noticed.
+- **Structs with bit fields** are compared when the program starts, not while it
+  is built: only the C compiler knows their size.

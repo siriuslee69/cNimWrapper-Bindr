@@ -13,3 +13,9 @@
 [submodule "testCRepos/repos/liboqs"]
 	path = submodules/liboqs
 	url = https://github.com/open-quantum-safe/liboqs.git
+[submodule "submodules/Rune-Pragmas"]
+	path = submodules/Rune-Pragmas
+	url = https://github.com/siriuslee69/Rune-Pragmas.git
+[submodule "submodules/Nimble-Tasks"]
+	path = submodules/Nimble-Tasks
+	url = https://github.com/siriuslee69/Nimble-Tasks.git

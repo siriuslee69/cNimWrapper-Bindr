@@ -118,7 +118,7 @@ proc main*() =
     quit(code)
   wrapperCmd = "nim c -r --nimcache:" & quoteShell(buildCache) & " " &
     quoteShell(paths.wrapperMain) & " " & quoteShell(headerPath) & " " &
-    quoteShell(paths.wrapperPath) & " --raw"
+    quoteShell(paths.wrapperPath) & " --raw -I " & quoteShell(parentDir(parentDir(headerPath)))
   code = runCmd(wrapperCmd)
   if code != 0:
     quit(code)

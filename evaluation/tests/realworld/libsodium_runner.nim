@@ -110,7 +110,7 @@ proc main*() =
     quit(code)
   wrapperCmd = "nim c -r --nimcache:" & quoteShell(buildCache) & " " &
     quoteShell(paths.wrapperMain) & " " & quoteShell(headerPath) & " " &
-    quoteShell(paths.wrapperPath) & " --raw"
+    quoteShell(paths.wrapperPath) & " --raw -I " & quoteShell(joinPath(paths.repoDir, "src", "libsodium", "include")) & " -I " & quoteShell(joinPath(paths.repoDir, "src", "libsodium", "include", "sodium"))
   code = runCmd(wrapperCmd)
   if code != 0:
     quit(code)

@@ -1,0 +1,8 @@
+# BLAKE2 reference code: no shared state.
+threads any
+fn blake2s(out: out[outlen], in: in[inlen], key: in[keylen]) -> zero as blake2sInto
+nim:
+proc blake2sDigest*(data: openArray[byte], key: openArray[byte] = []): array[32, byte] =
+  ## BLAKE2s-256 with an optional key of up to 32 bytes.
+  if key.len > 32: raise newException(ValueError, "BLAKE2s keys must fit in 32 bytes")
+  blake2sInto(result, data, key)
