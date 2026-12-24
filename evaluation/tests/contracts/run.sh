@@ -13,7 +13,16 @@ cd "$root"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # OpenSSL writes configuration.h while it is built: a configured copy is needed.
+# Looked for: what the caller names, the submodule once built, then nix.
 ossl=${BINDR_OPENSSL_INCLUDE:-submodules/openssl/include}
+if [[ ! -f $ossl/openssl/configuration.h ]] && command -v nix-build >/dev/null; then
+  ossl=$(nix-build '<nixpkgs>' -A openssl.dev --no-out-link 2>/dev/null)/include
+fi
+if [[ -z ${BINDR_LIBCRYPTO:-} && -z ${BINDR_LIBSODIUM:-} ]] && command -v nix-build >/dev/null; then
+  libs() { local p; p=$(nix-build '<nixpkgs>' -A "$1" --no-out-link 2>/dev/null)/lib; echo "-L$p -Wl,-rpath,$p"; }
+  export BINDR_LIBCRYPTO="$(libs openssl.out) -lcrypto" BINDR_LIBSODIUM="$(libs libsodium.out) -lsodium"
+fi
+[[ -f $ossl/openssl/configuration.h ]] || { echo "OpenSSL's built headers are missing: set BINDR_OPENSSL_INCLUDE"; exit 1; }
 export root ossl
 nim c -d:release --hints:off --warnings:off --nimcache:"$work/nc_bindr" -o:"$work/bindr" c_nim_wrapper_bindr.nim
 bindr="$work/bindr"
