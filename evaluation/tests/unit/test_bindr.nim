@@ -108,10 +108,11 @@ suite "names":
 suite "contracts":
   # {.testKind: tkUnit.}
   test "a line becomes facts":
-    let C = readContract("threads any\nowner Pan in Oven = mk -> rm\nowner Oven = a -> b\n" &
+    let C = readContract("threads any\nowner Pan in Oven = mk -> rm\nowner Oven = a | c -> b\n" &
       "fn go(p: in[n] align 32, q: exclusive Pan) -> zero as run\nnim:\nconst x = 1\n", "t")
     check C.threads == trAny
     check C.owners["Pan"].parent == "Oven"
+    check C.owners["Oven"].more == @["c"]
     check C.fns["go"].params["p"].align == 32
     check C.fns["go"].nimName == "run"
     check C.nimCode == "const x = 1\n\n"

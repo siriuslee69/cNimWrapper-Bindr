@@ -79,6 +79,7 @@ stops the program.
 threads any                                     any | lock | one
 owner Oven = k_oven_new -> k_oven_free          who makes it, who frees it
 owner Pan in Oven = k_pan_create -> k_pan_destroy
+owner Font = open_file | open_memory -> close   two ways to make one
 fn k_pan_create(name: text) as newPan
 fn k_oven_heat(oven: exclusive Oven) -> zero as heat
 fn k_pan_name(pan: borrow Pan) -> text as name

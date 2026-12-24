@@ -127,6 +127,7 @@ type
   OwnerFact* {.role: configurator.} = object
     name*: string          ## the Nim type users hold
     create*, release*: string
+    more*: seq[string]     ## other functions that make one
     handle*: string        ## C type of the handle
     parent*: string        ## owner that must outlive this one
     line*: int

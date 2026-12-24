@@ -4,6 +4,7 @@
 ##
 ##   threads any                                    how the library may be called
 ##   owner Buffer = BUF_MEM_new -> BUF_MEM_free     who frees it
+##   owner Font = openFile | openMemory -> close    two ways to make one
 ##   owner Image in Device = mkImage -> rmImage     Device stays until Image is gone
 ##   fn SHA256(d: in[n], md: out[32]) -> nonnil as sha256
 ##   open                                           export the raw names as well
@@ -105,13 +106,17 @@ proc readOwner(s, path: string, line: int): OwnerFact {.role: parser.} =
     H: seq[string] = s.split('=')
     T: seq[string] = @[]
     N: seq[string] = @[]
+    C: seq[string] = @[]
   if H.len != 2: bad(path, line, "expected owner Name = create -> release")
   N = H[0].splitWhitespace
   T = H[1].split("->")
-  if T.len != 2 or not (T[0].strip.isName and T[1].strip.isName): bad(path, line, "expected create -> release")
+  if T.len != 2 or not T[1].strip.isName: bad(path, line, "expected create -> release")
+  for c in T[0].split('|'):
+    if not c.strip.isName: bad(path, line, "expected create -> release")
+    C.add c.strip
   if N.len notin [1, 3] or not N[0].isName or (N.len == 3 and (N[1] != "in" or not N[2].isName)):
     bad(path, line, "expected owner Name or owner Name in Parent")
-  result = OwnerFact(name: N[0], create: T[0].strip, release: T[1].strip, line: line,
+  result = OwnerFact(name: N[0], create: C[0], more: C[1 .. ^1], release: T[1].strip, line: line,
     parent: (if N.len == 3: N[2] else: ""))
 
 proc readContract*(text, path: string): Contract {.role: sanitizer.} =

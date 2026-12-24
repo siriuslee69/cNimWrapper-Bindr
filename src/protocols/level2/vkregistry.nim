@@ -101,10 +101,11 @@ proc readRegistry*(path: string, known: HashSet[string]): Contract {.role: truth
     if not (c.name.startsWith("vkCreate") or c.name == "vkAllocateMemory") or c.P.len == 0: continue
     typ = c.P[^1].typ
     name = (if c.name == "vkAllocateMemory": "vkFreeMemory" else: "vkDestroy" & shortType(typ))
-    if c.P[^1].stars != 1 or c.P[^1].length.len > 0 or typ in O or name notin released or typ notin handles: continue
-    O[typ] = shortType(typ)
+    if c.P[^1].stars != 1 or c.P[^1].length.len > 0 or name notin released or typ notin handles: continue
     ret = (if c.P[0].typ in ["VkDevice", "VkInstance"]: shortType(c.P[0].typ) elif typ == "VkDevice": "Instance" else: "")
-    result.owners[shortType(typ)] = OwnerFact(name: shortType(typ), create: c.name, release: name, parent: ret)
+    if typ in O: result.owners[shortType(typ)].more.add c.name
+    else: result.owners[shortType(typ)] = OwnerFact(name: shortType(typ), create: c.name, release: name, parent: ret)
+    O[typ] = shortType(typ)
     for x in [c.name, name]: taken.incl x
     f = FnFact(cName: c.name, nimName: c.name)
     for p in c.P[0 ..< c.P.high]:

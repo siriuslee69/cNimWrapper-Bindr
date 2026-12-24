@@ -257,6 +257,43 @@ proc wrap(E: var Emitter, C: Contract, H: Table[string, string], d: Decl, fact: 
     E.one(K, C, f, p, q, i)
   result = E.finish(C, d, f, K, E.book.give("f", d.name, "F"))
 
+proc constructor(E: var Emitter, C: Contract, H: Table[string, string], o: OwnerFact, F: Table[string, Decl],
+                 create: string): string {.role: parser.} =
+  ## `newX`: calls one create function and wraps what it made.
+  var
+    n: string = o.name
+    h: string = H[n]
+    typ: string = ""
+    d: Decl = F[create]
+    K: Call = Call()
+    f: FnFact = C.fns.getOrDefault(create, FnFact(cName: create, line: o.line))
+    returns: bool = false
+  returns = E.typeStr(d.typ.inner) == h
+  if f.nimName.len == 0 or f.nimName == f.cName: f.nimName = "new" & n
+  for i, p in d.typ.params:
+    typ = E.typeStr(p.typ)
+    if not returns and typ == "ptr " & h and p.name notin f.params:
+      K.before.add "var bindrMade: " & h
+      K.args.add "addr bindrMade"
+    elif o.parent.len > 0 and typ == H[o.parent]:
+      K.params.add "parent: " & o.parent
+      K.args.add "bindrRaw(parent)"
+    else:
+      let q = (if p.name in f.params: f.params[p.name] else: E.guess(C, H, p, f, i))
+      E.one(K, C, f, p, q, i)
+  if o.parent.len > 0 and "parent: " & o.parent notin K.params: K.params.insert "parent: " & o.parent
+  let parentCell = (if o.parent.len > 0: "parent.cell" else: "nil")
+  result.add "proc " & f.nimName & "*(" & K.params.join("; ") & "): " & n & " =\n"
+  for b in K.before & K.late: result.add "  " & b & "\n"
+  if returns: result.add "  var bindrMade: " & h & "\n"
+  let call = E.book.give("f", create, "F") & "(" & K.args.join(", ") & ")"
+  if returns: result.add "  bindrCallGuard: bindrMade = " & call & "\n"
+  elif d.typ.inner.kind == ckVoid: result.add "  bindrCallGuard: " & call & "\n"
+  else:
+    result.add "  var bindrStatus: " & E.typeStr(d.typ.inner) & "\n  bindrCallGuard: bindrStatus = " & call & "\n" &
+      "  if int(bindrStatus) != 0: bindrFail(" & create.escape & ", int(bindrStatus))\n"
+  result.add "  result = bindrWrap" & n & "(bindrMade, " & parentCell & ")\n"
+
 proc ownerCode(E: var Emitter, C: Contract, H: Table[string, string], o: OwnerFact, F: Table[string, Decl]): string {.
     role: parser.} =
   ## The type, its cleanup, and `newX`.
@@ -265,10 +302,6 @@ proc ownerCode(E: var Emitter, C: Contract, H: Table[string, string], o: OwnerFa
     n: string = o.name
     h: string = H[n]
     typ: string = ""
-    d: Decl = Decl()
-    K: Call = Call()
-    f: FnFact = C.fns.getOrDefault(o.create, FnFact(cName: o.create, line: o.line))
-    returns: bool = false
   if o.release notin F: fail C.path & "(" & $o.line & "): the header has no " & o.release
   for p in F[o.release].typ.params:
     typ = E.typeStr(p.typ)
@@ -290,33 +323,7 @@ proc ownerCode(E: var Emitter, C: Contract, H: Table[string, string], o: OwnerFa
     "proc bindrWrap" & n & "(h: " & h & ", parent: ptr BindrCell): " & n & " =\n" &
     "  if h == nil: bindrFail(" & o.create.escape & ", 0)\n" &
     "  result.cell = bindrAdopt(cast[uint64](h), parent, bindrRelease" & n & ")\n"
-  # the constructor
-  d = F[o.create]
-  returns = E.typeStr(d.typ.inner) == h
-  if f.nimName.len == 0 or f.nimName == f.cName: f.nimName = "new" & n
-  for i, p in d.typ.params:
-    typ = E.typeStr(p.typ)
-    if not returns and typ == "ptr " & h and p.name notin f.params:
-      K.before.add "var bindrMade: " & h
-      K.args.add "addr bindrMade"
-    elif o.parent.len > 0 and typ == H[o.parent]:
-      K.params.add "parent: " & o.parent
-      K.args.add "bindrRaw(parent)"
-    else:
-      let q = (if p.name in f.params: f.params[p.name] else: E.guess(C, H, p, f, i))
-      E.one(K, C, f, p, q, i)
-  if o.parent.len > 0 and "parent: " & o.parent notin K.params: K.params.insert "parent: " & o.parent
-  let parentCell = (if o.parent.len > 0: "parent.cell" else: "nil")
-  result.add "proc " & f.nimName & "*(" & K.params.join("; ") & "): " & n & " =\n"
-  for b in K.before & K.late: result.add "  " & b & "\n"
-  if returns: result.add "  var bindrMade: " & h & "\n"
-  let call = E.book.give("f", o.create, "F") & "(" & K.args.join(", ") & ")"
-  if returns: result.add "  bindrCallGuard: bindrMade = " & call & "\n"
-  elif d.typ.inner.kind == ckVoid: result.add "  bindrCallGuard: " & call & "\n"
-  else:
-    result.add "  var bindrStatus: " & E.typeStr(d.typ.inner) & "\n  bindrCallGuard: bindrStatus = " & call & "\n" &
-      "  if int(bindrStatus) != 0: bindrFail(" & o.create.escape & ", int(bindrStatus))\n"
-  result.add "  result = bindrWrap" & n & "(bindrMade, " & parentCell & ")\n"
+  for c in o.create & o.more: result.add E.constructor(C, H, o, F, c)
 
 proc onlyNumbers(E: Emitter, d: Decl): bool {.role: parser.} =
   ## Safe without a contract: nothing in the prototype is a pointer.
@@ -325,7 +332,10 @@ proc onlyNumbers(E: Emitter, d: Decl): bool {.role: parser.} =
 
 proc hideRaw*(E: var Emitter, C: Contract, F: seq[Decl]) {.role: truthBuilder.} =
   ## A wrapper that keeps the C name needs the bare function to step aside.
+  var makers: seq[string] = @[]
+  for name, o in C.owners: makers.add o.create & o.more & @[o.release]
   for d in F:
+    if d.name in makers: continue
     if d.name in C.fns and C.fns[d.name].nimName != d.name: continue
     if d.name notin C.fns and (C.open or not E.onlyNumbers(d)): continue
     E.book.rename("f", d.name, "bindrC_" & clean(d.name))
@@ -338,9 +348,10 @@ proc safeBlock*(E: var Emitter, C: Contract, F: seq[Decl]): tuple[code: string, 
     used: seq[string] = @[]
   for d in F: byName[d.name] = d
   for name, o in C.owners:
-    if o.create notin byName: fail C.path & "(" & $o.line & "): the header has no " & o.create
+    for c in o.create & o.more:
+      if c notin byName: fail C.path & "(" & $o.line & "): the header has no " & c
     H[name] = E.handleName(C, o, byName)
-    used.add [o.create, o.release]
+    used.add o.create & o.more & @[o.release]
   for name, f in C.fns:
     if name notin byName: fail C.path & "(" & $f.line & "): the header has no " & name
   result.code = ownersInc & "\n" & guards[C.threads] & "\n"
