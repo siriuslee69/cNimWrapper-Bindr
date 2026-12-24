@@ -264,9 +264,10 @@ proc signature*(E: var Emitter, d: Decl): string {.role: parser.} =
   result = "(" & P.join("; ") & ")"
   if d.typ.inner.kind != ckVoid: result.add ": " & E.typeStr(d.typ.inner)
 
-proc wantedFunctions*(E: Emitter, only: seq[string]): seq[Decl] {.role: parser.} =
+proc wantedFunctions*(E: Emitter, only: seq[string], load: LoadMode): seq[Decl] {.role: parser.} =
+  ## A `static inline` function is in no library, so a table could never find it.
   for d in E.U.decls:
-    if d.kind != dkFunction or not d.wanted or usesVaList(d): continue
+    if d.kind != dkFunction or not d.wanted or usesVaList(d) or (d.inlined and load == lmTable): continue
     if only.len == 0: result.add d
     for p in only:
       if d.name.startsWith(p):

@@ -62,7 +62,7 @@ proc generate*(c: GenConfig): Generated {.role: metaOrchestrator.} =
     sizes: seq[string] = @[]
     module: string = splitFile(c.output).name
   E = initEmitter(U, c.raw)
-  F = E.wantedFunctions(c.only)
+  F = E.wantedFunctions(c.only, c.load)
   if F.len == 0 and U.decls.len == 0: fail "nothing to wrap in " & c.header
   if not c.raw:
     C = readFacts(c, F)
