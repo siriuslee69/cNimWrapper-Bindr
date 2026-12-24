@@ -105,7 +105,7 @@ proc one(E: var Emitter, K: var Call, C: Contract, f: FnFact, p: CField, q: Para
     r: CType = E.resolve(p.typ)
     inner: string = ""
     A: seq[string] = @[]
-  if p.name.len > 0: n = quoted(p.name)
+  if p.name.len > 0: n = argName(p.name)
   if r.kind == ckPointer:
     inner = E.typeStr(r.inner)
     if inner == "void" : inner = "byte"
@@ -155,7 +155,7 @@ proc one(E: var Emitter, K: var Call, C: Contract, f: FnFact, p: CField, q: Para
     K.args.add "(if " & n & ".len == 0: nil else: addr " & n & "[0])"
   of prLength:
     for name, x in f.params:
-      if x.count == p.name and x.role in {prIn, prOut, prInOut}: A.add quoted(name) & ".len"
+      if x.count == p.name and x.role in {prIn, prOut, prInOut}: A.add argName(name) & ".len"
       if x.count == p.name and x.role == prList:
         K.before.add "var " & n & ": " & inner
         K.args.add "addr " & n
@@ -172,8 +172,8 @@ proc listLoop(f: FnFact, native: string, args: seq[string], checked: bool): seq[
     call: string = (if checked: "bindrStatus = " else: "") & native & "(" & args.join(", ") & ")"
   for name, q in f.params:
     if q.role == prList:
-      items = quoted(name)
-      count = quoted(q.count)
+      items = argName(name)
+      count = argName(q.count)
   result = @["for bindrTry in 0 .. 8:",
     "  if bindrTry == 8: raise newException(ValueError, \"the list keeps changing\")",
     "  " & items & ".setLen 0",

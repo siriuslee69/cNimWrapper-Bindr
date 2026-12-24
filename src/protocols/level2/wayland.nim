@@ -146,7 +146,7 @@ proc request(I: WlIface, m: WlMsg, op: int, known: HashSet[string]): string {.ro
     n: string = ""
   P.add "o: " & (if m.destroys: "var " else: "") & T
   for a in m.args:
-    n = quoted(camel(a.name, false))
+    n = argName(camel(a.name, false))
     case a.kind
     of "new_id":
       if a.iface.len == 0:
@@ -182,11 +182,11 @@ proc request(I: WlIface, m: WlMsg, op: int, known: HashSet[string]): string {.ro
   result.add "  if pointer(o) == nil: raise newException(ValueError, \"" & I.name & " is gone\")\n"
   for a in m.args:
     if a.kind == "array":
-      n = quoted(camel(a.name, false))
+      n = argName(camel(a.name, false))
       result.add "  var bindrBytes = WlArray(size: csize_t(" & n & ".len), alloc: csize_t(" & n & ".len), data: (if " & n &
         ".len == 0: nil else: unsafeAddr " & n & "[0]))\n"
     if a.kind == "object" and not a.nullable:
-      n = quoted(camel(a.name, false))
+      n = argName(camel(a.name, false))
       result.add "  if pointer(" & n & ") == nil: raise newException(ValueError, \"" & I.name & "." & m.name & ": " & a.name & " is missing\")\n"
   result.add "  var bindrArgs: array[" & $max(1, C.len) & ", uint64] = [" & (if C.len == 0: "0'u64" else: C.join(", ")) & "]\n"
   result.add "  " & (if made.len > 0: "result = " & made & "(" else: "discard ") & "wlMarshal(pointer(o), " & $op & ", " & target &
@@ -202,7 +202,7 @@ proc listeners(I: WlIface, known: HashSet[string]): string {.role: parser.} =
   result = "type " & T & "Events* = ref object\n"
   for m in I.events:
     var P: seq[string] = @[]
-    for a in m.args: P.add quoted(camel(a.name, false)) & ": " & nimType(a, known)
+    for a in m.args: P.add argName(camel(a.name, false)) & ": " & nimType(a, known)
     result.add "  " & quoted(camel(m.name, false)) & "*: proc(" & P.join("; ") & ") {.closure.}\n"
   for i, m in I.events:
     var P: seq[string] = @["data, proxy: pointer"]

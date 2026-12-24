@@ -126,7 +126,7 @@ proc callback(E: var Emitter, t: CType): string {.role: parser.} =
     P: seq[string] = @[]
     ret: string = ""
   for i, p in t.params:
-    P.add (if p.name.len > 0: quoted(p.name) else: "a" & $i) & ": " & E.typeStr(p.typ)
+    P.add (if p.name.len > 0: argName(p.name) else: "a" & $i) & ": " & E.typeStr(p.typ)
   if t.inner.kind != ckVoid: ret = ": " & E.typeStr(t.inner)
   result = "proc(" & P.join(", ") & ")" & ret & " {.bindrCall, gcsafe, raises: []" &
     (if t.variadic: ", varargs" else: "") & ".}"
@@ -252,7 +252,7 @@ proc signature*(E: var Emitter, d: Decl): string {.role: parser.} =
   var
     P: seq[string] = @[]
   for i, p in d.typ.params:
-    P.add (if p.name.len > 0: quoted(p.name) else: "a" & $i) & ": " & E.typeStr(p.typ)
+    P.add (if p.name.len > 0: argName(p.name) else: "a" & $i) & ": " & E.typeStr(p.typ)
   result = "(" & P.join("; ") & ")"
   if d.typ.inner.kind != ckVoid: result.add ": " & E.typeStr(d.typ.inner)
 

@@ -46,6 +46,14 @@ func quoted*(s: string): string {.role: sanitizer.} =
 proc reserve*(B: var NameBook, name: string) {.role: truthBuilder.} =
   B.taken.incl fold(name)
 
+func argName*(s: string): string {.role: sanitizer.} =
+  ## A parameter must not hide a word the body of the routine needs.
+  const busy = ["pointer", "string", "cstring", "byte", "char", "array", "openarray", "seq", "int", "uint", "int32",
+    "uint32", "uint64", "float32", "float64", "bool", "cint", "cuint", "csizet", "sizeof", "len", "version", "o",
+    "unsafeaddr", "move", "newexception", "valueerror", "wlversion"]
+  result = quoted(s)
+  if result.replace("_", "").toLowerAscii in busy: result = clean(s) & "Arg"
+
 proc rename*(B: var NameBook, kind, cName, name: string) {.role: truthBuilder.} =
   ## Hands out `name` from now on; the plain name is free for a safe wrapper.
   B.taken.excl fold(B.given.getOrDefault(kind & ":" & cName))

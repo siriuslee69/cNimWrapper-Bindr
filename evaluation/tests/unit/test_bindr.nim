@@ -100,6 +100,11 @@ suite "names":
     check B.give("f", "type", "F") == "typeF"
     check quoted("end") == "`end`"
 
+  # {.testKind: tkRegression, pins: "an argument called pointer hid the type".}
+  test "an argument does not hide a type":
+    check argName("pointer") == "pointerArg"
+    check argName("size") == "size"
+
 suite "contracts":
   # {.testKind: tkUnit.}
   test "a line becomes facts":
