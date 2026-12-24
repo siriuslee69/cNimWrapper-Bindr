@@ -74,6 +74,7 @@ proc generate*(c: GenConfig): Generated {.role: metaOrchestrator.} =
   if not c.raw: safe = E.safeBlock(C, F)
   if F.len > 0 and safe.left.len == F.len and C.nimCode.len == 0:
     fail "no function here is safe without a contract (first: " & safe.left[0] & "); see --contract and --raw"
+  if c.raw or C.open: E.needAll()
   types = E.typeBlock(C.defaults)
   if not c.raw:
     imports = "import std/atomics\n" & (if C.threads == trLock: "import std/locks\n" else: "")

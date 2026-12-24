@@ -191,6 +191,14 @@ proc recordDecl(E: var Emitter, d: Decl, nim: string, defaults: Table[string, st
     if i == 0 and d.align > 0: result.add " {.align(" & $d.align & ").}"
     result.add ": " & typ & (if init.len > 0: " = " & init else: "")
 
+proc needAll*(E: var Emitter) {.role: truthBuilder.} =
+  ## For raw and open modules: also the types no function mentions. Vulkan
+  ## hangs whole families of structs onto a plain `pNext` address.
+  for d in E.U.decls:
+    if not d.wanted: continue
+    if d.kind == dkTypedef: discard E.typeStr(CType(kind: ckNamed, name: d.name))
+    elif d.kind == dkRecord and d.complete and "anon" notin d.name: E.need("s:" & d.name)
+
 proc typeBlock*(E: var Emitter, defaults: Table[string, string]): string {.role: orchestrator.} =
   ## Writes every type that was asked for, and the types those use. Plain
   ## numbers come first: a struct may use them for a start value.
@@ -288,15 +296,16 @@ proc functionBlock*(E: var Emitter, F: seq[Decl], c: GenConfig): string {.role: 
       nim = E.book.give("f", d.name, "F")
       result.add "  " & nim & E.star & ": proc" & E.signature(d) & " {.bindrCall, gcsafe, raises: []" &
         (if d.typ.variadic: ", varargs" else: "") & ".} = nil\n"
-      table.add "  take(" & nim & ", " & d.name.escape & ")\n"
+      table.add "    (" & d.name.escape & ", cast[ptr pointer](addr " & nim & ")),\n"
     result.add "\nproc load" & c.library & "*(find: proc(name: cstring): pointer {.gcsafe, raises: [].}): seq[string] =\n" &
       "  ## Fills the table; gives back the names that were not found. Call it once,\n" &
       "  ## before other threads use the functions: afterwards the table is only read.\n" &
-      "  var missing: seq[string] = @[]\n" &
-      "  template take(slot: untyped, name: string) =\n" &
-      "    let p = find(name)\n" &
-      "    if p != nil: slot = cast[typeof(slot)](p)\n" &
-      "    elif slot == nil: missing.add name\n" & table & "  result = missing\n"
+      # a list and one loop: a thousand copies of the same `if` keep the C compiler busy for minutes
+      "  let slots: array[" & $F.len & ", tuple[name: cstring, slot: ptr pointer]] = [\n" & table & "  ]\n" &
+      "  for s in slots:\n" &
+      "    let p = find(s.name)\n" &
+      "    if p != nil: s.slot[] = p\n" &
+      "    elif s.slot[] == nil: result.add $s.name\n"
     return
   for d in F:
     nim = E.book.give("f", d.name, "F")
