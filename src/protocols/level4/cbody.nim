@@ -157,12 +157,7 @@ proc field(S: Parser, e: CExpr, name: string): CExpr {.role: parser.} =
   if path.len == 0: refuse("no field " & name & " in struct " & t.name)
   result = e
   for f in path:
-    var ft = f.typ
-    if (result.typ.isConst and not ft.isConst) or (result.typ.isVolatile and not ft.isVolatile):
-      ft = copied(ft)
-      ft.isConst = ft.isConst or result.typ.isConst
-      ft.isVolatile = ft.isVolatile or result.typ.isVolatile
-    result = node(eField, ft, result)
+    result = node(eField, within(f.typ, result.typ), result)
     result.name = f.name
 
 proc counterOf*(S: Parser, e: CExpr): CExpr {.role: parser.} =
@@ -186,11 +181,7 @@ proc index(S: Parser, a, b: CExpr): CExpr {.role: math.} =
   if S.isWhole(x.typ): swap(x, i)
   let t = S.plain(x.typ)
   if t.kind notin {ckArray, ckPointer}: refuse("[] on something that is no array")
-  var inner = t.inner
-  if t.kind == ckArray and (x.typ.isConst and not inner.isConst):
-    inner = copied(inner)
-    inner.isConst = true
-  result = node(eIndex, inner, x, S.promote(i))
+  result = node(eIndex, (if t.kind == ckArray: within(t.inner, x.typ) else: t.inner), x, S.promote(i))
 
 proc arguments(S: var Parser): seq[CExpr] {.role: parser.} =
   ## Behind the `(`, up to and including the `)`.

@@ -66,6 +66,7 @@ proc sameType*(S: Parser, a, b: CType, strict = false, deep = 0): bool {.role: p
   if x == y: return true
   if x.kind != y.kind or deep > 40: return false
   if strict and deep > 0 and (a.isConst or x.isConst) != (b.isConst or y.isConst): return false
+  if strict and deep > 0 and (a.isVolatile or x.isVolatile) != (b.isVolatile or y.isVolatile): return false
   case x.kind
   of ckVoid, ckVaList: result = true
   of ckBase: result = x.word == y.word
@@ -92,6 +93,14 @@ proc bare*(t: CType): CType {.role: helper.} =
   result = copied(t)
   result.isConst = false
   result.isVolatile = false
+
+proc within*(t, around: CType): CType {.role: helper.} =
+  ## What stands inside something const or volatile is const or volatile too.
+  result = t
+  if not (around.isConst and not t.isConst) and not (around.isVolatile and not t.isVolatile): return
+  result = copied(t)
+  result.isConst = t.isConst or around.isConst
+  result.isVolatile = t.isVolatile or around.isVolatile
 
 # --- constants -------------------------------------------------------------
 
@@ -186,11 +195,7 @@ proc decay*(S: Parser, e: CExpr): CExpr {.role: math.} =
   let t = S.plain(e.typ)
   case t.kind
   of ckArray:
-    var p = pointerTo(t.inner)
-    if e.typ.isConst and not t.inner.isConst:
-      p.inner = copied(t.inner)
-      p.inner.isConst = true
-    result = node(eDecay, p, e)
+    result = node(eDecay, pointerTo(within(t.inner, e.typ)), e)
   of ckFunction: result = node(eDecay, pointerTo(e.typ), e)
   else: result = e
 
