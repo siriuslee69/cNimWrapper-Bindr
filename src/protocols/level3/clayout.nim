@@ -16,11 +16,6 @@ import ../types
 import ../level2/cparse
 import runePragmas
 
-type
-  Place* {.role: preparedData.} = object
-    ## byte: where the field starts. bit: first bit inside that byte, for bit fields.
-    byte*, bit*: int
-
 const
   sizes = {"bool": 1, "cchar": 1, "int8": 1, "uint8": 1, "int16": 2, "uint16": 2, "cshort": 2, "cushort": 2,
     "int32": 4, "uint32": 4, "cint": 4, "cuint": 4, "cfloat": 4, "bindrWchar": 4, "clong": 8, "culong": 8,
@@ -46,7 +41,14 @@ proc isKnown*(S: Parser, name: string): bool {.role: parser.} =
   result = i >= 0 and S.U.decls[i].complete
 
 proc bytesOf*(S: Parser, t: CType): int
-proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int]
+proc places*(S: Parser, D: Decl): Layout
+
+proc layoutOf(S: Parser, name: string): tuple[size, align: int] {.role: parser.} =
+  ## Structs stand inside of structs inside of structs: each is worked out once and then looked up.
+  if S.layouts != nil and name in S.layouts[]:
+    S.layouts[].withValue(name, L): return (L.size, L.align)
+  let L = S.places(S.record(name))
+  result = (L.size, L.align)
 
 proc stepOf*(S: Parser, t: CType): int {.role: math.} =
   ## Its address is a multiple of this. A typedef on the way may have named another number.
@@ -60,7 +62,7 @@ proc stepOf*(S: Parser, t: CType): int {.role: math.} =
   of ckArray: result = S.stepOf(p.inner)
   of ckVaList: result = 8
   of ckVector: result = p.count        ## a vector stands on its own size
-  of ckRecord: result = S.places(S.record(p.name)).align
+  of ckRecord: result = S.layoutOf(p.name).align
   of ckVoid, ckFunction: result = 1
   else: result = S.bytesOf(p)
 
@@ -71,7 +73,8 @@ proc fieldStep*(S: Parser, D: Decl, f: CField): int {.role: math.} =
   result = max(f.align, (if D.packed or f.packed: 1 else: S.stepOf(f.typ)))
   if D.pack > 0: result = min(result, D.pack)
 
-proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int] {.role: math.} =
+proc places*(S: Parser, D: Decl): Layout {.role: math.} =
+  if S.layouts != nil and D.complete and D.name in S.layouts[]: return S.layouts[][D.name]
   var
     at: int = 0          ## in bits
     wide, a, most: int = 0
@@ -96,6 +99,7 @@ proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int] {.role:
     most = max(most, at)
   result.align = max(result.align, D.align)
   result.size = up(up(most, 8) div 8, result.align)
+  if S.layouts != nil and D.complete and D.name.len > 0: S.layouts[][D.name] = result
 
 func fits(D: Decl, bits: int): bool {.role: math.} =
   ## Every value of an enum in that many bits, with a sign as soon as one value is below zero.
@@ -133,7 +137,7 @@ proc bytesOf*(S: Parser, t: CType): int =
   of ckVaList: result = 24
   of ckVector: result = p.count
   of ckArray: result = (if p.count < 0: 0 else: p.count * S.bytesOf(p.inner))
-  of ckRecord: result = S.places(S.record(p.name)).size
+  of ckRecord: result = S.layoutOf(p.name).size
   of ckNamed: discard
 
 proc fieldPath*(S: Parser, D: Decl, name: string): seq[CField] {.role: parser.} =

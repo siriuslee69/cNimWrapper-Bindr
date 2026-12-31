@@ -46,6 +46,13 @@ type
     global*: proc(S: var Parser, f: CField, sp: Specs, a: Attrs)  ## a variable, at `=` or behind it
     function*: proc(S: var Parser, f: CField, sp: Specs, a: Attrs) ## a function, at its `{` or behind it
 
+  Place* {.role: preparedData.} = object
+    ## byte: where the field starts. bit: first bit inside that byte, for bit fields.
+    byte*, bit*: int
+
+  Layout* = tuple[P: seq[Place], size, align: int]
+  Layouts* {.role: memory.} = ref Table[string, Layout]
+
   Parser* {.role: truthState.} = object
     T*: seq[Token]
     p*: int
@@ -56,6 +63,7 @@ type
     tags*: Table[string, string]    ## struct tag -> the name it got in this function
     steps*: Table[string, int]      ## a typedef with `aligned(4)` of its own: it may raise or lower the step
     index*: Table[string, int]      ## "kind name" -> place in U.decls
+    layouts*: Layouts               ## struct tag -> where its fields stand; worked out once (clayout.nim)
     anon*: int
     anons*: Table[string, int]   ## how many unnamed structs each place has so far
     depth*: int
@@ -278,6 +286,8 @@ proc putDecl(S: var Parser, D: Decl) {.role: truthBuilder.} =
     S.index[key] = S.U.decls.len
     S.U.decls.add D
   elif D.kind != dkRecord or D.complete:
+    ## what was worked out with the earlier knowledge may be wrong now
+    if S.layouts != nil: S.layouts[].clear
     S.U.decls[i] = D
 
 proc madeName(S: var Parser, hint: string): string {.role: parser.} =
@@ -639,7 +649,7 @@ proc run*(S: var Parser, strict: bool) {.role: orchestrator.} =
 proc parseUnit*(T: seq[Token], M: OrderedTable[string, Macro], strict: bool): Unit {.role: orchestrator.} =
   ## The declarations and constants of a header.
   var
-    S: Parser = Parser(T: T, macros: M)
+    S: Parser = Parser(T: T, macros: M, layouts: Layouts())
   S.run(strict)
   result = S.U
   for name, v in evaluateMacros(M, result.consts):

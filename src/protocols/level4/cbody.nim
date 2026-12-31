@@ -1210,7 +1210,7 @@ proc hookIsType(S: Parser, name: string): bool {.role: parser.} = not S.isLocalN
 
 proc readFile*(L: Lexed): Reading {.role: orchestrator.} =
   ## Reads one preprocessed C file; the bodies wait for bodyOf.
-  result.S = Parser(T: L.tokens, ctx: Ctx())
+  result.S = Parser(T: L.tokens, ctx: Ctx(), layouts: Layouts())
   result.S.H = Hooks(typeOf: hookTypeOf, constant: hookConstant, isType: hookIsType, global: hookGlobal,
     function: hookFunction)
   for i in 0 ..< L.tokens.len - 3:
