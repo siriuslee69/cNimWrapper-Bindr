@@ -1,7 +1,7 @@
 ## Name, version, description, license and author live in ONE place:
 ## [project] in configs/default.toml.
-when fileExists(thisDir() & "/../Nimble-Tasks/src/preset.nims"):
-  include "../Nimble-Tasks/src/preset.nims"
+when fileExists(thisDir() & "/../Augment-Tasks/src/preset.nims"):
+  include "../Augment-Tasks/src/preset.nims"
 elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/preset.nims"):
   include "submodules/Nimble-Tasks/src/preset.nims"
 else:
@@ -44,8 +44,8 @@ task test_realworld_openssl, "The same for OpenSSL (builds it first, takes long)
   exec "nim r tools/build_openssl.nim"
   exec "nim c -r evaluation/tests/realworld/openssl3_runner.nim"
 
-when fileExists(thisDir() & "/../Nimble-Tasks/src/nimbleTasks.nims"):
-  include "../Nimble-Tasks/src/nimbleTasks.nims"
+when fileExists(thisDir() & "/../Augment-Tasks/src/nimbleTasks.nims"):
+  include "../Augment-Tasks/src/nimbleTasks.nims"
 elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/nimbleTasks.nims"):
   include "submodules/Nimble-Tasks/src/nimbleTasks.nims"
 else:

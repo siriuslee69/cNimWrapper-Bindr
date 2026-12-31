@@ -57,6 +57,7 @@ type
     steps*: Table[string, int]      ## a typedef with `aligned(4)` of its own: it may raise or lower the step
     index*: Table[string, int]      ## "kind name" -> place in U.decls
     anon*: int
+    anons*: Table[string, int]   ## how many unnamed structs each place has so far
     depth*: int
     macros: OrderedTable[string, Macro]
     lastAttrs*: Attrs
@@ -279,6 +280,26 @@ proc putDecl(S: var Parser, D: Decl) {.role: truthBuilder.} =
   elif D.kind != dkRecord or D.complete:
     S.U.decls[i] = D
 
+proc madeName(S: var Parser, hint: string): string {.role: parser.} =
+  ## A struct without a name is called after the place it stands in, not after how many came
+  ## before it: the same header then gives the same names in every file that reads it.
+  ##   struct page { union { ... }; }       -> page_anon1
+  ##   typedef struct { ... } seqlock_t;    -> seqlock_t_anon1
+  var
+    owner: string = hint
+    i: int = S.p
+    open: int = 0
+  if owner.len == 0 and S.isAt("{"):
+    while i < S.T.high:
+      if S.T[i].text == "{": inc open
+      elif S.T[i].text == "}": dec open
+      inc i
+      if open == 0: break
+    while S.T[i].text in ["*", "const"]: inc i
+    if S.T[i].kind == tkIdent and not S.T[i].text.startsWith("__attribute"): owner = S.T[i].text & "_"
+  inc S.anons.mgetOrPut(owner, 0)
+  result = owner & "anon" & $S.anons[owner]
+
 proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
   ## struct Tag { ... }   |   struct Tag   |   union { ... }
   var
@@ -293,8 +314,7 @@ proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
     D.name = S.tok.text
     inc S.p
   if D.name.len == 0:
-    inc S.anon
-    D.name = hint & "anon" & $S.anon
+    D.name = S.madeName(hint)
   else: D.name = S.tagHere(D.name, dkRecord)
   result = CType(kind: ckRecord, name: D.name, isUnion: D.isUnion)
   if not S.isAt("{"):
@@ -329,8 +349,7 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
     D.name = S.tok.text
     inc S.p
   if D.name.len == 0:
-    inc S.anon
-    D.name = hint & "anon" & $S.anon
+    D.name = S.madeName(hint)
   else: D.name = S.tagHere(D.name, dkEnum)
   result = CType(kind: ckEnum, name: D.name)
   if S.accept(":"): discard S.declSpecs("")

@@ -4,8 +4,8 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
 # end Nimble config
 
 ## Build presets: configs/default.toml, plus configs/<name>.toml with -d:preset=<name>.
-when fileExists(thisDir() & "/../Nimble-Tasks/src/preset.nims"):
-  include "../Nimble-Tasks/src/preset.nims"
+when fileExists(thisDir() & "/../Augment-Tasks/src/preset.nims"):
+  include "../Augment-Tasks/src/preset.nims"
 elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/preset.nims"):
   include "submodules/Nimble-Tasks/src/preset.nims"
 else:
@@ -13,8 +13,8 @@ else:
 applyPreset()
 
 switch("path", thisDir() & "/src")
-if dirExists(thisDir() & "/../Rune-Pragmas/meta"):
-  switch("path", thisDir() & "/../Rune-Pragmas/meta")
+if dirExists(thisDir() & "/../Augment-Pragmas/meta"):
+  switch("path", thisDir() & "/../Augment-Pragmas/meta")
 elif dirExists(thisDir() & "/submodules/Rune-Pragmas/meta"):
   switch("path", thisDir() & "/submodules/Rune-Pragmas/meta")
 switch("threads", "on")
