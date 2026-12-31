@@ -14,7 +14,7 @@ import std/[strutils, tables, sets]
 import runePragmas
 
 const
-  keywords = ["addr", "and", "as", "asm", "bind", "block", "break", "case", "cast", "concept",
+  keywords* = ["addr", "and", "as", "asm", "bind", "block", "break", "case", "cast", "concept",
     "const", "continue", "converter", "defer", "discard", "distinct", "div", "do", "elif", "else",
     "end", "enum", "except", "export", "finally", "for", "from", "func", "if", "import", "in",
     "include", "interface", "is", "isnot", "iterator", "let", "macro", "method", "mixin", "mod",
@@ -74,3 +74,7 @@ proc give*(B: var NameBook, kind, cName, suffix: string): string {.role: truthBu
     result = clean(cName) & suffix & $n
   B.taken.incl fold(result)
   B.given[key] = result
+
+proc known*(B: NameBook, kind, cName: string): string {.role: parser.} =
+  ## The name handed out before; "" when there was none.
+  B.given.getOrDefault(kind & ":" & cName)

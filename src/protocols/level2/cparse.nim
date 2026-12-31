@@ -23,35 +23,47 @@ import ../level1/constexpr
 import runePragmas
 
 type
-  Specs {.role: preparedData.} = object
-    typ: CType
-    typedefd, inlined, isStatic, isConst: bool
-    vector: int
+  Specs* {.role: preparedData.} = object
+    typ*: CType
+    typedefd*, inlined*, isStatic*, isExtern*, isConst*, isVolatile*, isAuto*: bool
+    vector*: int
 
-  Attrs = object
-    packed: bool
-    align, vector: int
+  Attrs* = object
+    packed*, forbidden*, noReturn*: bool
+    align*, vector*: int
+    cleanup*: string
 
-  Parser {.role: truthState.} = object
-    T: seq[Token]
-    p: int
-    U: Unit
-    typedefs: Table[string, CType]
-    index: Table[string, int]       ## "kind name" -> place in U.decls
-    anon: int
-    depth: int
+  ## Hooks: what only the reader of function bodies can answer (level3/cbody.nim).
+  ## Without them this file reads headers, and refuses or skips these places.
+  Hooks* {.role: configurator.} = object
+    typeOf*: proc(S: var Parser): CType                       ## at the `(` behind typeof
+    constant*: proc(S: var Parser): ConstValue                ## a constant expression
+    isType*: proc(S: Parser, name: string): bool              ## or a variable of that name?
+    global*: proc(S: var Parser, f: CField, sp: Specs, a: Attrs)  ## a variable, at `=` or behind it
+    function*: proc(S: var Parser, f: CField, sp: Specs, a: Attrs) ## a function, at its `{` or behind it
+
+  Parser* {.role: truthState.} = object
+    T*: seq[Token]
+    p*: int
+    U*: Unit
+    typedefs*: Table[string, CType]
+    index*: Table[string, int]      ## "kind name" -> place in U.decls
+    anon*: int
+    depth*: int
     macros: OrderedTable[string, Macro]
-    lastAttrs: Attrs
+    lastAttrs*: Attrs
+    H*: Hooks
+    ctx*: RootRef                   ## what the hooks remember
 
-  Refused = object of CatchableError
+  Refused* = object of CatchableError
 
 const
   maxNesting = 80
-  qualifiers = ["const", "volatile", "restrict", "__restrict", "__restrict__", "__const",
+  qualifiers* = ["const", "volatile", "restrict", "__restrict", "__restrict__", "__const",
     "register", "auto", "__volatile__", "_Atomic", "__extension__", "_Nonnull", "_Nullable",
     "__inline", "__inline__", "inline", "extern", "static", "_Noreturn", "__signed__",
     "_Thread_local", "__thread", "constexpr"]
-  baseWords = ["void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
+  baseWords* = ["void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
     "_Bool", "bool", "__int128", "_Float16", "__int64", "_Complex", "__float128"]
   ## Typedefs whose meaning Nim already has a word for.
   wellKnown = {"size_t": "csize_t", "ssize_t": "int", "int8_t": "int8", "int16_t": "int16",
@@ -61,20 +73,20 @@ const
     "__u8": "uint8", "__u16": "uint16", "__u32": "uint32", "__u64": "uint64",
     "__s8": "int8", "__s16": "int16", "__s32": "int32", "__s64": "int64"}.toTable
 
-proc refuse(m: string) {.noreturn.} = raise newException(Refused, m)
+proc refuse*(m: string) {.noreturn.} = raise newException(Refused, m)
 
-proc tok(S: Parser): Token {.inline.} = S.T[min(S.p, S.T.high)]
-proc ahead(S: Parser, n: int): Token {.inline.} = S.T[min(S.p + n, S.T.high)]
-proc isAt(S: Parser, s: string): bool {.inline.} = S.tok.text == s and S.tok.kind in {tkPunct, tkIdent}
+proc tok*(S: Parser): Token {.inline.} = S.T[min(S.p, S.T.high)]
+proc ahead*(S: Parser, n: int): Token {.inline.} = S.T[min(S.p + n, S.T.high)]
+proc isAt*(S: Parser, s: string): bool {.inline.} = S.tok.text == s and S.tok.kind in {tkPunct, tkIdent}
 
-proc accept(S: var Parser, s: string): bool =
+proc accept*(S: var Parser, s: string): bool =
   result = S.isAt(s)
   if result: inc S.p
 
-proc expect(S: var Parser, s: string) =
+proc expect*(S: var Parser, s: string) =
   if not S.accept(s): refuse("expected '" & s & "' but found '" & S.tok.text & "'")
 
-proc skipBalanced(S: var Parser, open, close: string) {.role: parser.} =
+proc skipBalanced*(S: var Parser, open, close: string) {.role: parser.} =
   ## Steps over `( ... )` or `{ ... }`, brackets inside included.
   var
     n: int = 0
@@ -90,6 +102,7 @@ proc evalUntil(S: var Parser, stops: openArray[string]): ConstValue {.role: pars
   var
     n: int = 0
     start: int = S.p
+  if S.H.constant != nil: return S.H.constant(S)
   while S.tok.kind != tkEnd:
     if n == 0 and S.tok.kind == tkPunct and S.tok.text in stops: break
     if S.tok.text in ["(", "[", "{"]: inc n
@@ -99,7 +112,17 @@ proc evalUntil(S: var Parser, stops: openArray[string]): ConstValue {.role: pars
   let P = addr S.U.consts
   result = evaluate(S.T[start ..< S.p], proc(name: string): ConstValue = P[].getOrDefault(name))
 
-proc attributes(S: var Parser) {.role: parser.} =
+proc alignment(S: var Parser, at: int): int {.role: parser.} =
+  ## The number in aligned(n), which may be a whole expression; without one: the most.
+  let back = S.p
+  if S.T[at].text != "(": return 16
+  if S.H.constant == nil:
+    return (if S.T[at + 1].kind == tkNumber: int(evaluate(@[S.T[at + 1]], nil).i) else: 0)
+  S.p = at + 1
+  result = int(S.H.constant(S).i)
+  S.p = back
+
+proc attributes*(S: var Parser) {.role: parser.} =
   ## __attribute__((packed, aligned(16), vector_size(16))), __asm__("x"), _Alignas(8)
   var
     start: int = 0
@@ -109,14 +132,14 @@ proc attributes(S: var Parser) {.role: parser.} =
       inc S.p
       start = S.p
       S.skipBalanced("(", ")")
-      if alignas and S.T[start + 1].kind == tkNumber:
-        S.lastAttrs.align = int(evaluate(@[S.T[start + 1]], nil).i)
+      if alignas: S.lastAttrs.align = S.alignment(start)
       for i in start ..< S.p:
         case S.T[i].text.strip(chars = {'_'})
         of "packed": S.lastAttrs.packed = true
-        of "aligned":
-          if S.T[i + 1].text == "(" and S.T[i + 2].kind == tkNumber:
-            S.lastAttrs.align = int(evaluate(@[S.T[i + 2]], nil).i)
+        of "error": S.lastAttrs.forbidden = true
+        of "noreturn": S.lastAttrs.noReturn = true
+        of "cleanup": S.lastAttrs.cleanup = S.T[i + 2].text
+        of "aligned": S.lastAttrs.align = max(S.lastAttrs.align, S.alignment(i + 1))
         of "vector_size":
           if S.T[i + 1].text == "(" and S.T[i + 2].kind == tkNumber:
             S.lastAttrs.vector = int(evaluate(@[S.T[i + 2]], nil).i)
@@ -126,8 +149,8 @@ proc attributes(S: var Parser) {.role: parser.} =
       S.skipBalanced("(", ")")
     else: return
 
-proc declSpecs(S: var Parser, hint: string): Specs
-proc declarator(S: var Parser, base: CType): CField
+proc declSpecs*(S: var Parser, hint: string): Specs
+proc declarator*(S: var Parser, base: CType): CField
 
 proc baseType(W: seq[string]): CType {.role: parser.} =
   ## `unsigned long long int` -> culonglong
@@ -140,7 +163,8 @@ proc baseType(W: seq[string]): CType {.role: parser.} =
   if "double" in W:
     if longs > 0: refuse("long double has no Nim type")
     return base("cdouble")
-  for w in ["__int128", "_Float16", "_Complex", "__float128"]:
+  if "__int128" in W: return base(if u: "uint128" else: "int128")
+  for w in ["_Float16", "_Complex", "__float128"]:
     if w in W: refuse(w & " has no Nim type")
   if "char" in W: return base(if u: "uint8" elif "signed" in W: "int8" else: "cchar")
   if "short" in W: return base(if u: "cushort" else: "cshort")
@@ -153,7 +177,9 @@ proc addField(S: var Parser, D: var Decl, f: CField, owner: string) {.role: trut
   var
     t: CField = f
   if t.name.len == 0 and t.bits == 0: t.name = "anon" & $D.fields.len
-  if t.name.len == 0: refuse("unnamed bit field in " & owner)
+  if t.name.len == 0:
+    if S.H.constant == nil: refuse("unnamed bit field in " & owner)
+    t.name = "pad" & $D.fields.len
   D.fields.add t
 
 proc recordBody(S: var Parser, D: var Decl) {.role: parser.} =
@@ -172,14 +198,21 @@ proc recordBody(S: var Parser, D: var Decl) {.role: parser.} =
     S.lastAttrs = Attrs()
     sp = S.declSpecs(D.name & "_")
     if S.isAt(";"):
-      addField(S, D, CField(typ: sp.typ), D.name)
+      if sp.typ.kind != ckEnum: addField(S, D, CField(typ: sp.typ, align: S.lastAttrs.align), D.name)
     while not S.isAt(";"):
       f = (if S.isAt(":"): CField(typ: sp.typ) else: S.declarator(sp.typ))
       if S.accept(":"):
         v = S.evalUntil([",", ";"])
+        if v.kind in {cvInt, cvUint} and v.i == 0 and f.name.len == 0 and S.H.constant != nil:
+          ## `int : 0;` says: the next bit field starts a new number
+          D.fields.add CField(typ: sp.typ, bits: -1, name: "pad" & $D.fields.len)
+          if not S.accept(","): break
+          continue
         if v.kind notin {cvInt, cvUint} or v.i < 1: refuse("bit field width in " & D.name)
         f.bits = int(v.i)
       S.attributes()
+      f.align = S.lastAttrs.align
+      f.packed = S.lastAttrs.packed
       addField(S, D, f, D.name)
       if not S.accept(","): break
     S.expect(";")
@@ -259,7 +292,7 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
   S.attributes()
   putDecl(S, D)
 
-proc declSpecs(S: var Parser, hint: string): Specs =
+proc declSpecs*(S: var Parser, hint: string): Specs =
   ## Everything before the first name: storage words, qualifiers and the type.
   var
     W: seq[string] = @[]
@@ -271,7 +304,10 @@ proc declSpecs(S: var Parser, hint: string): Specs =
     if t == "typedef": result.typedefd = true
     elif t in ["inline", "__inline", "__inline__"]: result.inlined = true
     elif t == "static": result.isStatic = true
+    elif t == "extern": result.isExtern = true
     elif t in ["const", "__const"]: result.isConst = true
+    elif t in ["volatile", "__volatile__"]: result.isVolatile = true
+    elif t == "__auto_type" and S.H.typeOf != nil: result.isAuto = true
     elif t in qualifiers: discard
     elif t in baseWords: W.add t
     elif t in ["struct", "union"]:
@@ -285,15 +321,26 @@ proc declSpecs(S: var Parser, hint: string): Specs =
     elif t in ["__builtin_va_list", "va_list", "__gnuc_va_list"]:
       if result.typ != nil or W.len > 0: break
       result.typ = CType(kind: ckVaList)
-    elif t in ["__typeof__", "typeof", "__typeof"]: refuse("typeof")
-    elif result.typ == nil and W.len == 0 and t in S.typedefs:
+    elif t in ["__typeof__", "typeof", "__typeof", "typeof_unqual", "__typeof_unqual__"]:
+      if S.H.typeOf == nil: refuse("typeof")
+      if result.typ != nil or W.len > 0: break
+      inc S.p
+      result.typ = S.H.typeOf(S)
+      if "unqual" in t:
+        result.typ.isConst = false
+        result.typ.isVolatile = false
+      continue
+    elif result.typ == nil and W.len == 0 and not result.isAuto and t in S.typedefs and
+        (S.H.isType == nil or S.H.isType(S, t)):
       result.typ = CType(kind: ckNamed, name: t)
     else: break
     inc S.p
+  if result.isAuto: return
   if result.typ == nil:
     if W.len == 0: refuse("no type at '" & t & "'")
     result.typ = baseType(W)
-  result.typ.isConst = result.isConst
+  result.typ.isConst = result.isConst or result.typ.isConst
+  result.typ.isVolatile = result.isVolatile or result.typ.isVolatile
 
 proc paramList(S: var Parser): tuple[P: seq[CField], variadic, unknown: bool] {.role: parser.} =
   ## After the `(`: up to and including the `)`.
@@ -321,14 +368,15 @@ proc paramList(S: var Parser): tuple[P: seq[CField], variadic, unknown: bool] {.
     if not S.accept(","): break
   S.expect(")")
 
-proc isParamStart(S: Parser): bool {.role: parser.} =
+proc isParamStart*(S: Parser): bool {.role: parser.} =
   ## Told apart after `(`: a parameter list, or a name in brackets.
   let t = S.ahead(1)
   result = t.text == ")" or t.text == "..." or (t.kind == tkIdent and
     (t.text in baseWords or t.text in ["struct", "union", "enum", "const", "void", "register", "volatile"] or
-     t.text in S.typedefs or t.text in ["va_list", "__builtin_va_list"]))
+     (t.text in S.typedefs and (S.H.isType == nil or S.H.isType(S, t.text))) or
+     t.text in ["va_list", "__builtin_va_list", "typeof", "__typeof__", "typeof_unqual"]))
 
-proc declarator(S: var Parser, base: CType): CField =
+proc declarator*(S: var Parser, base: CType): CField =
   ## Pointers in front, then the name (or a bracketed inner part), then [n] and (...).
   var
     t: CType = base
@@ -345,6 +393,7 @@ proc declarator(S: var Parser, base: CType): CField =
     t = pointerTo(t)
     while S.tok.kind == tkIdent and S.tok.text in qualifiers:
       if S.tok.text == "const": t.isConst = true
+      if S.tok.text in ["volatile", "__volatile__"]: t.isVolatile = true
       inc S.p
     S.attributes()
   if S.isAt("(") and not S.isParamStart():
@@ -395,9 +444,21 @@ proc external(S: var Parser) {.role: orchestrator.} =
   if S.isAt("_Static_assert") or S.isAt("static_assert"):
     while S.tok.kind != tkEnd and not S.accept(";"): inc S.p
     return
+  if S.tok.text in ["asm", "__asm__", "__asm"]:
+    ## machine code between the functions: handed on as text
+    let start = S.p
+    while S.tok.kind != tkEnd and not S.accept(";"): inc S.p
+    if wanted and S.H.function != nil:
+      S.U.asmTexts.add ""
+      for i in start ..< S.p:
+        if S.T[i].kind == tkString: S.U.asmTexts[^1].add textOf(S.T[i].text)
+    return
   sp = S.declSpecs("")
+  let specAttrs = S.lastAttrs
   while not S.isAt(";"):
+    S.lastAttrs = specAttrs
     f = S.declarator(sp.typ)
+    S.attributes()
     if f.name.len == 0: refuse("declaration without a name")
     if sp.typedefd:
       if S.lastAttrs.vector > 0: f.typ = vectorType(f.typ, S.lastAttrs.vector)
@@ -407,9 +468,12 @@ proc external(S: var Parser) {.role: orchestrator.} =
     elif f.typ.kind == ckFunction:
       D = Decl(kind: dkFunction, name: f.name, typ: f.typ, wanted: wanted, inlined: sp.isStatic or sp.inlined)
       putDecl(S, D)
+      if S.H.function != nil: S.H.function(S, f, sp, S.lastAttrs)
       if S.isAt("{"):
         S.skipBalanced("{", "}")
         return
+      if S.T[S.p - 1].text == "}" and not S.isAt(";"): return
+    elif S.H.global != nil: S.H.global(S, f, sp, S.lastAttrs)
     elif S.accept("="):
       let v = S.evalUntil([",", ";"])
       if v.kind != cvNone and (sp.isConst or f.typ.isConst):
@@ -424,12 +488,18 @@ proc resync(S: var Parser, start: int) {.role: helper.} =
   ## After a declaration that was not understood: go to its end.
   var
     n: int = 0
+    isBody: bool = false      ## `... ) {` opens a function; nothing follows its `}`
   S.p = start
   S.depth = 0
   while S.tok.kind != tkEnd:
-    if S.isAt("{"): inc n
+    if S.isAt("{"):
+      if n == 0: isBody = S.p > start and S.T[S.p - 1].text == ")"
+      inc n
     if S.isAt("}"):
       dec n
+      if n <= 0 and isBody:
+        inc S.p
+        return
       if n <= 0 and S.ahead(1).text != ";" and S.ahead(1).kind != tkIdent and S.ahead(1).text != "*":
         inc S.p
         return
@@ -441,13 +511,12 @@ proc resync(S: var Parser, start: int) {.role: helper.} =
 proc snippet(S: Parser, start: int): string {.role: helper.} =
   for i in start ..< min(S.T.high, start + 9): result.add S.T[i].text & " "
 
-proc parseUnit*(T: seq[Token], M: OrderedTable[string, Macro], strict: bool): Unit {.role: orchestrator.} =
-  ## strict: a wanted declaration that is not understood stops the run.
+proc run*(S: var Parser, strict: bool) {.role: orchestrator.} =
+  ## Reads every declaration of S.T. strict: a wanted one that is not understood stops the run.
   var
-    S: Parser = Parser(T: T, macros: M)
     start: int = 0
-  if T.len == 0: S.T = @[Token(kind: tkEnd)]
-  for n in ["__int128_t", "__uint128_t"]: S.typedefs[n] = CType(kind: ckVaList)
+  if S.T.len == 0: S.T = @[Token(kind: tkEnd)]
+  for n in ["__int128_t", "__uint128_t"]: S.typedefs[n] = base(n.strip(chars = {'_', 't'}))
   while S.tok.kind != tkEnd:
     start = S.p
     try:
@@ -458,6 +527,12 @@ proc parseUnit*(T: seq[Token], M: OrderedTable[string, Macro], strict: bool): Un
         S.U.skipped.add S.snippet(start) & ": " & e.msg
       S.resync(start)
       if S.p == start: inc S.p
+
+proc parseUnit*(T: seq[Token], M: OrderedTable[string, Macro], strict: bool): Unit {.role: orchestrator.} =
+  ## The declarations and constants of a header.
+  var
+    S: Parser = Parser(T: T, macros: M)
+  S.run(strict)
   result = S.U
   for name, v in evaluateMacros(M, result.consts):
     result.decls.add Decl(kind: dkConst, name: name, value: v, wanted: true)

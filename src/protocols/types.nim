@@ -44,13 +44,15 @@ type
     params*: seq[CField]
     variadic*: bool
     unknown*: bool         ## `int f();`: C does not say which arguments it takes
-    isConst*: bool
+    isConst*, isVolatile*: bool
     isUnion*: bool
 
   CField* {.role: preparedData.} = object
     name*: string
     typ*: CType
     bits*: int             ## bit field width, 0 = an ordinary field
+    align*: int            ## bytes asked for with aligned(n), 0 = the type's own
+    packed*: bool
 
   DeclKind* = enum
     dkFunction, dkTypedef, dkRecord, dkEnum, dkConst
@@ -83,6 +85,7 @@ type
     decls*: seq[Decl]
     consts*: OrderedTable[string, ConstValue]
     skipped*: seq[string]  ## what was not wrapped, and why
+    asmTexts*: seq[string] ## machine code that stands between the functions
 
   # --- the contract ---------------------------------------------------------
 

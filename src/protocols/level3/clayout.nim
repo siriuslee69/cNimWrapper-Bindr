@@ -1,0 +1,120 @@
+## ---------------------------------------------------------------------------
+## clayout <- how large a C type is, and where each field of a struct stands
+## ---------------------------------------------------------------------------
+##
+##   struct s { char a; int b; unsigned c : 3, d : 30; };
+##
+##   byte   0    1 2 3   4 5 6 7   8 9 10 11   12 13 14 15
+##          a    (gap)   b         c (3 bits)  d (30 bits: no room left beside c)
+##
+## The rules are those of Linux on 64-bit x86 (gcc and clang agree on them).
+## A field starts at a multiple of its own alignment; a bit field may not cross
+## the border of a whole number of its own type; `packed` drops both rules.
+
+import std/tables
+import ../types
+import ../level2/cparse
+import runePragmas
+
+type
+  Place* {.role: preparedData.} = object
+    ## byte: where the field starts. bit: first bit inside that byte, for bit fields.
+    byte*, bit*: int
+
+const
+  sizes = {"bool": 1, "cchar": 1, "int8": 1, "uint8": 1, "int16": 2, "uint16": 2, "cshort": 2, "cushort": 2,
+    "int32": 4, "uint32": 4, "cint": 4, "cuint": 4, "cfloat": 4, "bindrWchar": 4, "clong": 8, "culong": 8,
+    "clonglong": 8, "culonglong": 8, "int64": 8, "uint64": 8, "int": 8, "uint": 8, "csize_t": 8,
+    "cdouble": 8, "int128": 16, "uint128": 16}.toTable
+  pointerSize* = 8
+
+proc plain*(S: Parser, t: CType): CType {.role: parser.} =
+  ## The type behind any chain of typedefs.
+  result = t
+  while result != nil and result.kind == ckNamed:
+    if result.name notin S.typedefs: refuse("unknown type " & result.name)
+    result = S.typedefs[result.name]
+  if result == nil: refuse("no type")
+
+proc record*(S: Parser, name: string): Decl {.role: parser.} =
+  let i = S.index.getOrDefault($dkRecord & name, -1)
+  if i < 0 or not S.U.decls[i].complete: refuse("struct " & name & " is not known here")
+  result = S.U.decls[i]
+
+proc isKnown*(S: Parser, name: string): bool {.role: parser.} =
+  let i = S.index.getOrDefault($dkRecord & name, -1)
+  result = i >= 0 and S.U.decls[i].complete
+
+proc bytesOf*(S: Parser, t: CType): int
+proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int]
+
+proc stepOf*(S: Parser, t: CType): int {.role: math.} =
+  let p = S.plain(t)
+  case p.kind
+  of ckArray, ckVector: result = S.stepOf(p.inner)
+  of ckRecord: result = S.places(S.record(p.name)).align
+  of ckVoid, ckFunction: result = 1
+  else: result = S.bytesOf(p)
+
+func up(n, step: int): int {.role: math.} = (n + step - 1) div step * step
+
+proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int] {.role: math.} =
+  var
+    at: int = 0          ## in bits
+    wide, a, most: int = 0
+  result.align = 1
+  for f in D.fields:
+    a = (if D.packed or f.packed: 1 else: S.stepOf(f.typ))
+    a = max(a, f.align)
+    if D.isUnion: at = 0
+    if f.bits < 0:
+      at = up(at, S.bytesOf(f.typ) * 8)
+      result.P.add Place(byte: at div 8)
+      continue
+    if f.bits > 0:
+      wide = S.bytesOf(f.typ) * 8
+      if not (D.packed or f.packed) and at div wide != (at + f.bits - 1) div wide: at = up(at, wide)
+      result.P.add Place(byte: at div 8, bit: at mod 8)
+      at += f.bits
+    else:
+      at = up(at, a * 8)
+      result.P.add Place(byte: at div 8)
+      at += max(0, S.bytesOf(f.typ)) * 8
+    result.align = max(result.align, a)
+    most = max(most, at)
+  result.align = max(result.align, D.align)
+  result.size = up(up(most, 8) div 8, result.align)
+
+proc bytesOf*(S: Parser, t: CType): int =
+  ## Bytes. An open array counts 0, void and functions 1, as gcc does.
+  let p = S.plain(t)
+  case p.kind
+  of ckVoid, ckFunction: result = 1
+  of ckBase:
+    if p.name notin sizes: refuse("size of " & p.name)
+    result = sizes[p.name]
+  of ckEnum: result = 4
+  of ckPointer: result = pointerSize
+  of ckVaList: result = 24
+  of ckVector: result = p.count
+  of ckArray: result = (if p.count < 0: 0 else: p.count * S.bytesOf(p.inner))
+  of ckRecord: result = S.places(S.record(p.name)).size
+  of ckNamed: discard
+
+proc fieldPath*(S: Parser, D: Decl, name: string): seq[CField] {.role: parser.} =
+  ## The way to a field. C lets a program leave out the unnamed structs on it:
+  ## `x.a` may mean `x.anon0.a`, and Nim has to write that out.
+  for f in D.fields:
+    if f.name == name: return @[f]
+  for f in D.fields:
+    if f.name.len < 4 or f.name[0 .. 3] != "anon": continue
+    let t = S.plain(f.typ)
+    if t.kind != ckRecord or not S.isKnown(t.name): continue
+    let rest = S.fieldPath(S.record(t.name), name)
+    if rest.len > 0: return @[f] & rest
+
+proc startOf*(S: Parser, D: Decl, name: string): int {.role: math.} =
+  let P = S.places(D).P
+  for i, f in D.fields:
+    if f.name == name: return P[i].byte
+  refuse("no field " & name & " in " & D.name)

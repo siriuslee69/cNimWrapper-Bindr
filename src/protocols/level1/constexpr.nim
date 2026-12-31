@@ -32,7 +32,7 @@ const
 
 func intConst*(v: int64, bits: int = 32): ConstValue = ConstValue(kind: cvInt, i: v, bits: bits)
 
-proc number(s: string): ConstValue {.role: parser.} =
+proc number*(s: string): ConstValue {.role: parser.} =
   ## 12  0x1F  010  0b11  1.5f  4U  5ULL
   var
     t: string = s.toLowerAscii.replace("'", "")
@@ -59,7 +59,7 @@ proc number(s: string): ConstValue {.role: parser.} =
   if v > uint64(high(int64)): unsigned = true
   result = ConstValue(kind: (if unsigned: cvUint else: cvInt), i: cast[int64](v), bits: (if long: 64 else: 32))
 
-proc textOf(s: string): string {.role: parser.} =
+proc textOf*(s: string): string {.role: parser.} =
   ## The inside of a string literal with C's escapes carried out.
   var
     i: int = 1
@@ -92,13 +92,13 @@ proc textOf(s: string): string {.role: parser.} =
       result.add (if k >= 0: "\n\t\r\a\b\f\v\e"[k] else: s[i])
       inc i
 
-proc trim(v: ConstValue): ConstValue {.role: math.} =
+proc trim*(v: ConstValue): ConstValue {.role: math.} =
   ## 32 bit arithmetic wraps at 32 bits.
   result = v
   if v.bits == 32 and v.kind == cvUint: result.i = int64(cast[uint32](v.i))
   if v.bits == 32 and v.kind == cvInt: result.i = int64(cast[int32](v.i))
 
-proc combine(op: string, a, b: ConstValue): ConstValue {.role: math.} =
+proc combine*(op: string, a, b: ConstValue): ConstValue {.role: math.} =
   var
     x: uint64 = cast[uint64](a.i)
     y: uint64 = cast[uint64](b.i)
@@ -176,7 +176,7 @@ proc castTo(v: ConstValue, typ: string): ConstValue {.role: math.} =
   elif "int" notin typ and "_t" notin typ and v.i < 0:
     result = ConstValue()
 
-proc negate(v: ConstValue): ConstValue {.role: math.} =
+proc negate*(v: ConstValue): ConstValue {.role: math.} =
   result = v
   if v.kind == cvFloat: result.f = -v.f
   elif v.kind in {cvInt, cvUint}: result.i = cast[int64](0'u64 - cast[uint64](v.i))
