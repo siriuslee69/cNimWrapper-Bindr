@@ -298,11 +298,12 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
     let how = S.known(A[1]).get(0)
     return whole((if how >= 2: 0'i64 else: -1'i64), tUlong)
   of "counted_by_ref": return S.cast2(whole(0, tInt), tVoidPtr)
-  of "assume_aligned", "launder": return A[0]
+  of "assume_aligned", "launder", "extract_return_addr": return A[0]
+  of "isdigit": return S.binary("<", S.binary("-", S.cast2(A[0], tUint), whole(48, tUint)), whole(10, tUint))
   of "is_constant_evaluated": return whole(0, tInt)
   of "unreachable", "trap", "prefetch", "va_start", "va_end", "va_copy", "assume", "cpu_init":
     result = node(eBuiltin, tVoid, A)
-  of "return_address", "frame_address", "extract_return_addr": result = node(eBuiltin, tVoidPtr, A)
+  of "return_address", "frame_address": result = node(eBuiltin, tVoidPtr, A)
   of "add_overflow", "sub_overflow", "mul_overflow": result = node(eBuiltin, tBool, A)
   else:
     if name in memoryBuiltins:
