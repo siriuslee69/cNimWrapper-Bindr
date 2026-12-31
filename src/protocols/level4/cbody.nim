@@ -259,6 +259,12 @@ proc offsetPath(S: var Parser): CExpr {.role: parser.} =
   result = whole(n, tUlong)
   for x in extra: result = S.binary("+", result, x)
 
+proc hasEffect(e: CExpr): bool {.role: parser.} =
+  if e == nil: return false
+  if e.kind in {eCall, eAssign, eStep, eBlock, eVaArg}: return true
+  for k in e.kids:
+    if hasEffect(k): return true
+
 proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
   ## The functions the compiler has inside. `name` comes without __builtin_.
   var
@@ -295,8 +301,11 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
     return (if v.get != 0: A[1] else: A[2])
   of "expect", "expect_with_probability": return S.cast2(A[0], tLong)
   of "object_size", "dynamic_object_size": 
-    let how = S.known(A[1]).get(0)
-    return whole((if how >= 2: 0'i64 else: -1'i64), tUlong)
+    ## the C compiler answers this one: only it sees where an address came from
+    if hasEffect(A[0]): return whole((if S.known(A[1]).get(0) >= 2: 0'i64 else: -1'i64), tUlong)
+    result = node(eBuiltin, tUlong, S.cast2(A[0], tVoidPtr), A[1])
+    result.name = name
+    return
   of "counted_by_ref": return S.cast2(whole(0, tInt), tVoidPtr)
   of "assume_aligned", "launder", "extract_return_addr": return A[0]
   of "isdigit": return S.binary("<", S.binary("-", S.cast2(A[0], tUint), whole(48, tUint)), whole(10, tUint))
@@ -785,8 +794,8 @@ proc declaration(S: var Parser): seq[CStmt] {.role: parser.} =
     let y = S.newSym(syLocal, f.name, f.typ)
     y.isStatic = sp.isStatic
     y.cleanup = S.lastAttrs.cleanup
-    if S.lastAttrs.align > 0:
-      y.typ = copied(y.typ)
+    y.align = S.lastAttrs.align
+    y.section = S.lastAttrs.section
     d.sym = y
     if sp.isAuto:
       S.expect("=")
@@ -1011,6 +1020,10 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
   result.isStatic = old.isStatic or y.isStatic
   result.forbidden = old.forbidden or y.forbidden
   result.noReturn = old.noReturn or y.noReturn
+  result.weak = old.weak or y.weak
+  result.align = max(old.align, y.align)
+  if y.section.len > 0: result.section = y.section
+  if y.label.len > 0: result.label = y.label
   result.wanted = old.wanted or y.wanted
 
 proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuilder.} =
@@ -1020,6 +1033,10 @@ proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuil
     y: CSym = S.newSym((if S.plain(f.typ).kind == ckFunction: syFunc else: syGlobal), f.name, f.typ)
   y.isStatic = sp.isStatic
   y.isExtern = sp.isExtern
+  y.section = a.section
+  y.label = a.label
+  y.weak = a.weak
+  y.align = a.align
   y = keep(S.C.syms.getOrDefault(f.name), y)
   S.C.syms[f.name] = y
   if not sp.isExtern and y.kind == syGlobal: y.isExtern = false
@@ -1036,6 +1053,9 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   y.isStatic = sp.isStatic
   y.forbidden = a.forbidden
   y.noReturn = a.noReturn
+  y.section = a.section
+  y.label = a.label
+  y.weak = a.weak
   y.isExtern = not S.isAt("{")
   let k = keep(S.C.syms.getOrDefault(f.name), y)
   S.C.syms[f.name] = k

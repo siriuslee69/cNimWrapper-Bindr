@@ -31,7 +31,8 @@ type
   Attrs* = object
     packed*, forbidden*, noReturn*: bool
     align*, vector*: int
-    cleanup*: string
+    cleanup*, section*, label*: string    ## label: __asm__("name"), the real name of a function
+    weak*: bool
 
   ## Hooks: what only the reader of function bodies can answer (level3/cbody.nim).
   ## Without them this file reads headers, and refuses or skips these places.
@@ -138,6 +139,13 @@ proc attributes*(S: var Parser) {.role: parser.} =
         of "packed": S.lastAttrs.packed = true
         of "error": S.lastAttrs.forbidden = true
         of "noreturn": S.lastAttrs.noReturn = true
+        of "weak": S.lastAttrs.weak = true
+        of "section":
+          var k = i + 2
+          S.lastAttrs.section = ""
+          while S.T[i + 1].text == "(" and S.T[k].kind == tkString:
+            S.lastAttrs.section.add textOf(S.T[k].text)
+            inc k
         of "cleanup": S.lastAttrs.cleanup = S.T[i + 2].text
         of "aligned": S.lastAttrs.align = max(S.lastAttrs.align, S.alignment(i + 1))
         of "vector_size":
@@ -146,6 +154,10 @@ proc attributes*(S: var Parser) {.role: parser.} =
         else: discard
     elif S.isAt("__asm__") or S.isAt("asm") or S.isAt("__asm"):
       inc S.p
+      S.lastAttrs.label = ""
+      for i in S.p + 1 .. S.T.high:
+        if S.T[i].kind != tkString: break
+        S.lastAttrs.label.add textOf(S.T[i].text)
       S.skipBalanced("(", ")")
     else: return
 
