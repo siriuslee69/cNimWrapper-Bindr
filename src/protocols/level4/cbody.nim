@@ -478,7 +478,11 @@ proc unary(S: var Parser): CExpr =
     inc S.p
     let to = S.typeName()
     S.expect(")")
-    if S.isAt("{"): return S.postfix(S.starting(to))
+    if S.isAt("{"):
+      ## (size_t){ 0 } is a thing with an address, not only a number
+      var made = S.starting(to)
+      if made.kind != eList: made = CExpr(kind: eList, typ: bare(to), items: @[ListItem(value: made)], line: made.line)
+      return S.postfix(made)
     let e = S.unary()
     if S.plain(to).kind == ckVoid: return node(eCast, tVoid, e)
     result = S.cast2(e, to, hidden = false)
@@ -573,7 +577,7 @@ proc assignment*(S: var Parser): CExpr =
     op = S.tok.text
     S.p += 2
   else: return
-  if result.kind notin {eVar, eField, eIndex, eDeref, eCast, eBlock, eComma, eCond}: refuse("= behind a value")
+  if result.kind notin {eVar, eField, eIndex, eDeref, eCast, eBlock, eComma, eCond, eList}: refuse("= behind a value")
   r = S.assignment()
   a = result
   result = node(eAssign, bare(a.typ), a, r)
@@ -692,6 +696,8 @@ proc list(S: var Parser, t: CType, braced: bool): CExpr =
       if not braced: break
       S.designated(result, t, at)
     elif p.kind == ckRecord:
+      ## `int : 4;` has no name and takes no value
+      while at < D.fields.len and D.fields[at].bits != 0 and D.fields[at].name == "pad" & $at: inc at
       if at >= D.fields.len: 
         if braced: refuse("too many values for struct " & p.name)
         break
@@ -1010,12 +1016,13 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
 proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuilder.} =
   var
     n: int = 0
-    y: CSym = S.newSym(syGlobal, f.name, f.typ)
+    ## `typedef int check(char *); check is_name;` declares a function too
+    y: CSym = S.newSym((if S.plain(f.typ).kind == ckFunction: syFunc else: syGlobal), f.name, f.typ)
   y.isStatic = sp.isStatic
   y.isExtern = sp.isExtern
   y = keep(S.C.syms.getOrDefault(f.name), y)
   S.C.syms[f.name] = y
-  if not sp.isExtern: y.isExtern = false
+  if not sp.isExtern and y.kind == syGlobal: y.isExtern = false
   if not S.accept("="): return
   y.isExtern = false
   S.C.inits[f.name] = Mark(at: S.p, f: f)
