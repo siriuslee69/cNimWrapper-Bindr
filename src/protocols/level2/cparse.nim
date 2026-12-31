@@ -25,12 +25,12 @@ import runePragmas
 type
   Specs* {.role: preparedData.} = object
     typ*: CType
-    typedefd*, inlined*, isStatic*, isExtern*, isConst*, isVolatile*, isAuto*: bool
+    typedefd*, inlined*, isStatic*, isExtern*, isConst*, isVolatile*, isAuto*, isRegister*: bool
     vector*: int
 
   Attrs* = object
     mode*: int             ## mode(byte): the width in bytes, whatever the type says
-    packed*, forbidden*, noReturn*: bool
+    packed*, forbidden*, noReturn*, used*: bool
     always*, never*: bool                 ## always_inline, noinline
     align*, vector*: int
     cleanup*, section*, label*, alias*: string    ## label: __asm__("name"), the real name of a function
@@ -165,6 +165,7 @@ proc attributes*(S: var Parser) {.role: parser.} =
           n = S.alignment(i + 1)
           S.lastAttrs = before
           S.lastAttrs.align = max(S.lastAttrs.align, n)
+        of "used": S.lastAttrs.used = true
         of "mode":
           if S.T[i + 1].text == "(": S.lastAttrs.mode = modes.getOrDefault(S.T[i + 2].text.replace("_", ""))
         of "vector_size":
@@ -344,6 +345,7 @@ proc declSpecs*(S: var Parser, hint: string): Specs =
     S.attributes()
     t = S.tok.text
     if S.tok.kind != tkIdent: break
+    if t == "register": result.isRegister = true
     if t == "typedef": result.typedefd = true
     elif t in ["inline", "__inline", "__inline__"]: result.inlined = true
     elif t == "static": result.isStatic = true
@@ -514,7 +516,7 @@ proc external(S: var Parser) {.role: orchestrator.} =
     ## machine code between the functions: handed on as text
     let start = S.p
     while S.tok.kind != tkEnd and not S.accept(";"): inc S.p
-    if wanted and S.H.function != nil:
+    if S.H.function != nil:
       S.U.asmTexts.add ""
       for i in start ..< S.p:
         if S.T[i].kind == tkString: S.U.asmTexts[^1].add textOf(S.T[i].text)

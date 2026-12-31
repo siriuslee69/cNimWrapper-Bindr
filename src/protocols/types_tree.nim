@@ -53,6 +53,9 @@ type
     id*: int                 ## unique in one run
     isStatic*, isExtern*: bool
     wanted*: bool            ## stands in the file we were asked for
+    used*: bool              ## __attribute__((used)): stays although nobody names it
+    isRegister*: bool        ## a name for a register of the processor: `asm("rsp")`
+    inlined*: bool           ## `inline`: a copy for whoever calls it, not a thing of its own
     forbidden*: bool         ## __attribute__((error)): only there to stop a build
     noReturn*: bool
     cleanup*: string         ## __attribute__((cleanup(f))): f runs when it goes out of sight

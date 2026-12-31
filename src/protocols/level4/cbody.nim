@@ -676,6 +676,19 @@ proc inner(L: CExpr, g: Goal, t: CType): CExpr {.role: truthBuilder.} =
   L.place(g, result)
 
 proc list(S: var Parser, t: CType, braced: bool): CExpr
+proc fill(S: var Parser, L: CExpr, t: CType, start: int, braced: bool)
+
+proc skip(S: var Parser, word: string) {.role: helper.} = discard S.accept(word)
+
+proc placeAfter(S: Parser, t: CType, g: Goal): int {.role: parser.} =
+  ## The number of the place behind g; -1: g was the last one.
+  let p = S.plain(t)
+  if p.kind == ckArray: return (if p.count >= 0 and g.last + 1 >= p.count: -1 else: g.last + 1)
+  let D = S.record(p.name)
+  result = -1
+  if D.isUnion: return
+  for i, f in D.fields:
+    if f.name == g.field and i < D.fields.high: return i + 1
 
 proc valueFor(S: var Parser, t: CType): CExpr {.role: parser.} =
   ## One value for a place of type t; `{` may be left out around inner lists.
@@ -701,6 +714,7 @@ proc designated(S: var Parser, L: CExpr, t: CType, at: var int) {.role: parser.}
     cur: CExpr = L
     ct: CType = t
     G: seq[(Goal, CType)] = @[]
+    n: int = 0
   while S.isAt(".") or S.isAt("["):
     let p = S.plain(ct)
     if S.accept("."):
@@ -725,41 +739,56 @@ proc designated(S: var Parser, L: CExpr, t: CType, at: var int) {.role: parser.}
       G.add (Goal(first: int(a.get), last: int(b.get)), p.inner)
       ct = p.inner
   discard S.accept("=")
-  for i in 0 ..< G.high: cur = cur.inner(G[i][0], G[i][1])
+  var L2: seq[CExpr] = @[cur]
+  for i in 0 ..< G.high:
+    cur = cur.inner(G[i][0], G[i][1])
+    L2.add cur
   cur.place(G[^1][0], S.valueFor(G[^1][1]))
+  ## { .a.b = 1, 2 }: the 2 belongs to what follows b inside of a
+  for i in countdown(G.high, 1):
+    if not S.isAt(",") or S.ahead(1).text in ["}", ".", "["]: return
+    n = S.placeAfter(G[i - 1][1], G[i][0])
+    if n < 0: continue
+    S.skip(",")
+    S.fill(L2[i], G[i - 1][1], n, braced = false)
 
 proc list(S: var Parser, t: CType, braced: bool): CExpr =
   ## The values between { and }, or as many as t has places for.
   let p = S.plain(t)
+  result = CExpr(kind: eList, typ: bare(t), line: S.tok.line)
+  if p.kind in {ckRecord, ckArray}:
+    S.fill(result, t, 0, braced)
+    return
+  ## { 5 } for a plain number
+  result = S.valueFor(t)
+  discard S.accept(",")
+  if braced: S.expect("}")
+
+proc fill(S: var Parser, L: CExpr, t: CType, start: int, braced: bool) =
+  ## Values one after the other, from place number `start` on.
+  let p = S.plain(t)
   var
-    at: int = 0
+    at: int = start
     most: int = 0
     D: Decl = Decl()
-  result = CExpr(kind: eList, typ: bare(t), line: S.tok.line)
   if p.kind == ckRecord: D = S.record(p.name)
-  elif p.kind != ckArray:
-    ## { 5 } for a plain number
-    result = S.valueFor(t)
-    discard S.accept(",")
-    if braced: S.expect("}")
-    return
   while true:
     if braced and S.C.held == nil and S.accept("}"): break
     if S.tok.kind == tkEnd: refuse("a list without an end")
     if S.C.held == nil and (S.isAt(".") or S.isAt("[")):
       if not braced: break
-      S.designated(result, t, at)
+      S.designated(L, t, at)
     elif p.kind == ckRecord:
       ## `int : 4;` has no name and takes no value
       while at < D.fields.len and D.fields[at].bits != 0 and D.fields[at].name == "pad" & $at: inc at
       if at >= D.fields.len: 
         if braced: refuse("too many values for struct " & p.name)
         break
-      result.place(Goal(field: D.fields[at].name), S.valueFor(D.fields[at].typ))
+      L.place(Goal(field: D.fields[at].name), S.valueFor(D.fields[at].typ))
       at = (if D.isUnion: D.fields.len else: at + 1)
     else:
       if p.count >= 0 and at >= p.count: break
-      result.place(Goal(first: at, last: at), S.valueFor(p.inner))
+      L.place(Goal(first: at, last: at), S.valueFor(p.inner))
       inc at
     most = max(most, at)
     if not braced and ((p.kind == ckRecord and at >= D.fields.len) or (p.count >= 0 and p.kind == ckArray and at >= p.count)): break
@@ -768,8 +797,8 @@ proc list(S: var Parser, t: CType, braced: bool): CExpr =
       if braced: S.expect("}")
       break
   if p.kind == ckArray and p.count < 0:
-    for it in result.items: most = max(most, it.last + 1)
-    result.typ = CType(kind: ckArray, inner: p.inner, count: most, isConst: t.isConst)
+    for it in L.items: most = max(most, it.last + 1)
+    L.typ = CType(kind: ckArray, inner: p.inner, count: most, isConst: t.isConst)
 
 proc starting(S: var Parser, t: CType): CExpr =
   ## A starting value: { list }, "text" for an array of characters, or a value.
@@ -1084,6 +1113,9 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
   if y.section.len > 0: result.section = y.section
   if y.label.len > 0: result.label = y.label
   result.wanted = old.wanted or y.wanted
+  result.isRegister = old.isRegister or y.isRegister
+  result.used = old.used or y.used
+  result.inlined = old.inlined or y.inlined
 
 proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuilder.} =
   var
@@ -1094,8 +1126,11 @@ proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuil
   y.isExtern = sp.isExtern
   y.section = a.section
   y.label = a.label
+  y.isRegister = sp.isRegister
   y.weak = a.weak
   y.alias = a.alias
+  y.used = a.used
+  y.inlined = sp.inlined
   y.align = a.align
   y = keep(S.C.syms.getOrDefault(f.name), y)
   S.C.syms[f.name] = y
@@ -1115,6 +1150,8 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   y.noReturn = a.noReturn
   y.always = a.always
   y.alias = a.alias
+  y.used = a.used
+  y.inlined = sp.inlined
   y.never = a.never
   y.section = a.section
   y.label = a.label
@@ -1142,11 +1179,18 @@ proc readFile*(L: Lexed): Reading {.role: orchestrator.} =
 proc hasBody*(R: Reading, name: string): bool {.role: parser.} = name in R.S.C.bodies
 proc symbol*(R: Reading, name: string): CSym {.role: parser.} = R.S.C.syms.getOrDefault(name)
 
+func isMade(y: CSym, hasBody: bool): bool {.role: parser.} =
+  ## Does the C compiler write this thing into the object file? It asks for no file name: a header may
+  ## hold functions and variables too (the kernel makes its trace points that way).
+  if y.alias.len > 0: return true
+  if y.isRegister: return false
+  if y.kind == syFunc: return hasBody and (y.wanted or y.used or not (y.isStatic or y.inlined))
+  result = y.kind == syGlobal and not y.isExtern and (y.wanted or y.used or not y.isStatic)
+
 iterator wantedNames*(R: Reading): CSym =
   ## Functions with a body and variables of the file itself, in their order.
   for name, y in R.S.C.syms:
-    if y.wanted and (y.alias.len > 0 or (y.kind == syFunc and name in R.S.C.bodies) or
-        (y.kind == syGlobal and not y.isExtern)): yield y
+    if y.isMade(name in R.S.C.bodies): yield y
 
 proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
   ## The tree of one function. A reason in `refused` when it was not understood.
