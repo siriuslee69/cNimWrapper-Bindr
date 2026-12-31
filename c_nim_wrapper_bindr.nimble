@@ -22,6 +22,7 @@ const
 
 task test, "Unit tests, then the safe bindings of six real libraries":
   exec "nim c -r --hints:off -o:build/evaluation/test_bindr evaluation/tests/unit/test_bindr.nim"
+  exec "nim c -r --hints:off -o:build/evaluation/test_bodies evaluation/tests/unit/test_bodies.nim"
   exec "bash evaluation/tests/contracts/run.sh"
 
 task test_contracts, "Only the safe bindings (BINDR_SANITIZE=1 adds the C sanitizers)":

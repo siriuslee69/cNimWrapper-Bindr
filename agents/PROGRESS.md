@@ -1,6 +1,6 @@
 # Progress
 
-Commit Message: Bindr rewritten: real C parser, contracts, owners without a lock, Vulkan and Wayland readers
+Commit Message: The inside of C functions is read into a tree with every type step written out
 
 Features (Total / Done):
 - a full reader for C declarations (function pointers, `...`, bit fields, unions, attributes)
@@ -9,6 +9,9 @@ Features (Total / Done):
 - contracts: arrays, texts, lists, owners with parents, thread rules, alignment, C checks
 - facts from vk.xml: 46 owners, 338 of 777 functions safe, struct types filled in
 - Wayland client modules from protocol files, no libwayland headers needed
+
+- the inside of functions (level4/cbody.nim): a tree in which every silent step of C is written out,
+  for Paw-CTranslator. Out of 320 random kernel files 7,943 functions were read and 95 refused.
 
 Features (In Progress): none
 

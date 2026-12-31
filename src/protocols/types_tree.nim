@@ -58,6 +58,7 @@ type
     cleanup*: string         ## __attribute__((cleanup(f))): f runs when it goes out of sight
     section*: string         ## __attribute__((section("x"))): the drawer of the finished file it goes into
     label*: string           ## its real name for the linker, when that is another one
+    always*, never*: bool    ## always_inline, noinline
     weak*: bool              ## gives way when another file has the same name
     align*: int              ## __attribute__((aligned(n))) of the variable itself
     init*: CExpr

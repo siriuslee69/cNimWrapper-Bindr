@@ -193,6 +193,31 @@ place of every field, and has Nim compare. When one differs, nothing is written.
   --table Vulkan     loadVulkan(find) fills a table        for OpenGL and Vulkan
 ```
 
+## The inside of functions
+
+Bindr reads the lines of a function too. Nothing is written from them here; another
+program (Paw-CTranslator) takes the tree and writes Nim.
+
+```nim
+import protocols/level0/lexer, protocols/level4/cbody
+
+var R = readFile(lex(readFile("gcd.i"), proc(f: string): bool = f.endsWith("gcd.c")))
+let b = R.bodyOf("gcd")     # gcd.i <- cc -E gcd.c
+echo b.refused              # "" = understood; otherwise the line and the reason
+```
+
+**Def. (tree).** A function as nested parts. `return a + b;` is a "return" that holds
+a "+" that holds `a` and `b`. Every part knows its type.
+
+C changes the type of numbers without saying so. The tree says it:
+
+```text
+  unsigned char f(unsigned char a, unsigned char b) { return a + b; }
+
+  return ── cut to unsigned char ── + (int) ─┬─ grow to int ── a
+                                             └─ grow to int ── b
+```
+
 ## Files
 
 ```text

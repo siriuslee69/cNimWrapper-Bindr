@@ -51,7 +51,8 @@ proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int]
 proc stepOf*(S: Parser, t: CType): int {.role: math.} =
   let p = S.plain(t)
   case p.kind
-  of ckArray, ckVector: result = S.stepOf(p.inner)
+  of ckArray: result = S.stepOf(p.inner)
+  of ckVector: result = p.count        ## a vector stands on its own size
   of ckRecord: result = S.places(S.record(p.name)).align
   of ckVoid, ckFunction: result = 1
   else: result = S.bytesOf(p)

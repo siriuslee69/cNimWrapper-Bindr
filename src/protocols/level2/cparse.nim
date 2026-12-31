@@ -30,6 +30,7 @@ type
 
   Attrs* = object
     packed*, forbidden*, noReturn*: bool
+    always*, never*: bool                 ## always_inline, noinline
     align*, vector*: int
     cleanup*, section*, label*: string    ## label: __asm__("name"), the real name of a function
     weak*: bool
@@ -138,6 +139,8 @@ proc attributes*(S: var Parser) {.role: parser.} =
         case S.T[i].text.strip(chars = {'_'})
         of "packed": S.lastAttrs.packed = true
         of "error": S.lastAttrs.forbidden = true
+        of "always_inline": S.lastAttrs.always = true
+        of "noinline": S.lastAttrs.never = true
         of "noreturn": S.lastAttrs.noReturn = true
         of "weak": S.lastAttrs.weak = true
         of "section":
@@ -374,6 +377,12 @@ proc paramList(S: var Parser): tuple[P: seq[CField], variadic, unknown: bool] {.
     sp = S.declSpecs("param_")
     f = S.declarator(sp.typ)
     S.attributes()
+    if S.H.typeOf != nil:
+      ## `typedef struct entry list_t[]; int f(list_t a)`: an array behind a name is a pointer here too
+      var t = f.typ
+      for i in 0 .. 20:
+        if t.kind == ckNamed and t.name in S.typedefs: t = S.typedefs[t.name]
+      if t.kind in {ckArray, ckFunction}: f.typ = t
     case f.typ.kind
     of ckArray: f.typ = CType(kind: ckPointer, inner: f.typ.inner, count: f.typ.count)
     of ckFunction: f.typ = pointerTo(f.typ)
@@ -456,6 +465,9 @@ proc external(S: var Parser) {.role: orchestrator.} =
   S.lastAttrs = Attrs()
   if S.accept(";"): return
   if S.isAt("_Static_assert") or S.isAt("static_assert"):
+    ## its condition may hold a `;` of its own: ({ ...; })
+    inc S.p
+    if S.isAt("("): S.skipBalanced("(", ")")
     while S.tok.kind != tkEnd and not S.accept(";"): inc S.p
     return
   if S.tok.text in ["asm", "__asm__", "__asm"]:

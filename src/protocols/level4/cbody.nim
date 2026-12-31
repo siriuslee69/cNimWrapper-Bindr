@@ -326,6 +326,24 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
         elif name == "memcmp": A[i] = S.cast2(A[i], (if i < 2: tVoidPtr else: tUlong))
         else: A[i] = S.cast2(A[i], (if i < 2: pointerTo(tChar) else: tUlong))
       result = node(eBuiltin, base(plainBuiltins[name]), A)
+    elif name in ["alloca", "alloca_with_align"]:
+      for a in A.mitems: a = S.cast2(a, tUlong)
+      result = node(eBuiltin, tVoidPtr, A)
+    elif name in ["addcll", "subcll"]:
+      for i in 0 .. 2: A[i] = S.cast2(A[i], base("culonglong"))
+      A[3] = S.cast2(A[3], pointerTo(base("culonglong")))
+      result = node(eBuiltin, base("culonglong"), A)
+    elif name.endsWith("_overflow") and name[0] in {'s', 'u'} and name[1 .. 3] in ["add", "sub", "mul"]:
+      ## __builtin_uaddll_overflow: the same with the type in its name
+      let long = name[4 ..< name.find('_')]
+      let t = base("c" & (if name[0] == 'u': "u" else: "") & (case long
+        of "ll": "longlong"
+        of "l": "long"
+        else: "int"))
+      for i in 0 .. 1: A[i] = S.cast2(A[i], t)
+      result = node(eBuiltin, tBool, A)
+      result.name = name[1 .. 3] & "_overflow"
+      return
     else: refuse("__builtin_" & name)
   result.name = name
   if A.len == 1 and S.known(A[0]).isSome:
@@ -391,6 +409,23 @@ proc blockValue(S: var Parser): CExpr {.role: parser.} =
       ## a block of one value is that value
       if result.body.len == 0: return last
 
+proc isWide(S: Parser): bool {.role: parser.} = S.tok.text in ["L", "u"] and S.ahead(1).kind == tkString
+
+proc wideText(S: var Parser): CExpr {.role: parser.} =
+  ## L"ab" -> { 'a', 'b', 0 }; the kernel and Windows give each sign 2 bytes, Linux programs 4
+  var
+    s: string = ""
+    kind: CType = base("cuint")
+  if S.tok.text == "u" or S.U.consts.getOrDefault("__SIZEOF_WCHAR_T__").i == 2: kind = base("cushort")
+  while S.isWide or S.tok.kind == tkString:
+    if S.isWide: inc S.p
+    s.add textOf(S.tok.text)
+    inc S.p
+  result = CExpr(kind: eList, typ: CType(kind: ckArray, inner: kind, count: s.len + 1), line: S.tok.line)
+  for i, c in s & "\0":
+    if ord(c) > 127: refuse("a wide text with signs outside of ASCII")
+    result.items.add ListItem(first: i, last: i, value: whole(int64(ord(c)), kind))
+
 proc primary(S: var Parser): CExpr {.role: parser.} =
   let t = S.tok
   case t.kind
@@ -416,6 +451,13 @@ proc primary(S: var Parser): CExpr {.role: parser.} =
     return
   of tkEnd: refuse("the file ends inside an expression")
   of tkIdent: discard
+  if S.isWide:
+    ## a wide text lives as long as the program, like every other text
+    let y = S.newSym(syGlobal, "wide" & $S.p, nil)
+    y.init = S.wideText()
+    y.typ = y.init.typ
+    y.isStatic = true
+    return CExpr(kind: eVar, typ: y.typ, sym: y, line: t.line)
   inc S.p
   if t.text == "__extension__": return S.unary()
   if t.text in ["__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"]: return text(S.C.fn)
@@ -466,6 +508,9 @@ proc postfix(S: var Parser, e0: CExpr): CExpr {.role: parser.} =
     result.line = line
 
 proc unary(S: var Parser): CExpr =
+  inc S.depth
+  defer: dec S.depth
+  if S.depth > 250: refuse("nested too deeply")      ## each step takes six calls of this program's own stack
   let t = S.tok
   if t.kind == tkIdent:
     if t.text == "sizeof":
@@ -740,6 +785,11 @@ proc starting(S: var Parser, t: CType): CExpr =
     let n = (if p.count < 0: result.value.s.len + 1 else: p.count)
     result.typ = CType(kind: ckArray, inner: p.inner, count: n, isConst: t.isConst)
     return
+  if p.kind == ckArray and S.isWide:
+    result = S.wideText()
+    if p.count >= 0: result.typ = CType(kind: ckArray, inner: p.inner, count: p.count, isConst: t.isConst)
+    if p.count >= 0 and result.items.len > p.count: result.items.setLen(p.count)
+    return
   if S.accept("{"): return S.list(t, braced = true)
   result = S.cast2(S.assignment(), t)
 
@@ -840,6 +890,10 @@ proc asmStatement(S: var Parser): CStmt {.role: parser.} =
   while S.tok.kind == tkString:
     result.name.add textOf(S.tok.text)
     inc S.p
+  if S.isAt(")"):
+    ## without any `:` a % is only a sign, and all of memory may have changed
+    result.name = result.name.replace("%", "%%")
+    result.clobbers = @["memory"]
   ## `::` may stand for two empty lists; the reader of words keeps `:` single
   if S.accept(":"): result.outs = S.asmPartsOf()
   if S.accept(":"): result.ins = S.asmPartsOf()
@@ -890,7 +944,7 @@ proc statement(S: var Parser): seq[CStmt] =
       s.kind = sLabel
       s.name = t.text
       S.p += 2
-      S.attributes()
+      if S.tok.text notin asmWords: S.attributes()
       if S.isAt("}"): return @[s]
       return @[s] & S.statement()
     case t.text
@@ -1021,6 +1075,8 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
   result.forbidden = old.forbidden or y.forbidden
   result.noReturn = old.noReturn or y.noReturn
   result.weak = old.weak or y.weak
+  result.always = old.always or y.always
+  result.never = old.never or y.never
   result.align = max(old.align, y.align)
   if y.section.len > 0: result.section = y.section
   if y.label.len > 0: result.label = y.label
@@ -1053,6 +1109,8 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   y.isStatic = sp.isStatic
   y.forbidden = a.forbidden
   y.noReturn = a.noReturn
+  y.always = a.always
+  y.never = a.never
   y.section = a.section
   y.label = a.label
   y.weak = a.weak
