@@ -966,7 +966,9 @@ proc statement(S: var Parser): seq[CStmt] =
       return @[s]
     of "asm", "__asm__", "__asm": return @[S.asmStatement()]
     of "_Static_assert", "static_assert":
-      while not S.accept(";"): inc S.p
+      inc S.p
+      S.skipBalanced("(", ")")       ## a `;` may stand inside of it
+      S.expect(";")
       return @[s]
     of "__attribute__", "__attribute":
       let back = S.p

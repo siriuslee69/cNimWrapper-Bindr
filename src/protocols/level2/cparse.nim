@@ -193,7 +193,9 @@ proc recordBody(S: var Parser, D: var Decl) {.role: parser.} =
     if S.tok.kind == tkEnd: refuse("struct without an end")
     if S.accept(";"): continue
     if S.isAt("_Static_assert"):
-      while not S.accept(";"): inc S.p
+      inc S.p
+      S.skipBalanced("(", ")")       ## a `;` may stand inside of it
+      S.expect(";")
       continue
     S.lastAttrs = Attrs()
     sp = S.declSpecs(D.name & "_")
