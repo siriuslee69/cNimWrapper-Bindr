@@ -29,6 +29,8 @@ type
 
   Ctx {.role: truthState.} = ref object of RootObj
     scopes: seq[Table[string, CSym]]
+    places: seq[string]             ## labels whose address is taken; the first one has number 1
+    waiting: seq[CStmt]             ## every `goto *p` of this function
     syms: OrderedTable[string, CSym]
     bodies, inits: Table[string, Mark]
     ids: int
@@ -575,7 +577,16 @@ proc unary(S: var Parser): CExpr =
     if e.kind == eFloat and t.text == "-":
       result = CExpr(kind: eFloat, typ: e.typ, value: ConstValue(kind: cvFloat, f: -e.value.f, bits: 64))
     result = S.settle(result)
-  of "&&": refuse("the address of a label")
+  of "&&":
+    ## the address of a label: labels are numbered, and `goto *p` asks for the number (see computedGoto)
+    inc S.p
+    if S.tok.kind != tkIdent: refuse("&& in front of " & S.tok.text)
+    var n = S.C.places.find(S.tok.text)
+    if n < 0:
+      n = S.C.places.len
+      S.C.places.add S.tok.text
+    inc S.p
+    result = S.cast2(whole(int64(n + 1), tLong), tVoidPtr)
   else: result = S.postfix(S.primary())
   result.line = t.line
 
@@ -971,6 +982,23 @@ proc caseValue(S: var Parser): int64 {.role: parser.} =
   if v.isNone: refuse("a case that is no constant")
   result = v.get
 
+proc computedGoto(S: var Parser, line: int): CStmt {.role: parser.} =
+  ## goto *table[op];   ->   switch ((long)table[op]) { case 1: goto A; case 2: goto B; }
+  ## Its cases are filled in at the end of the function, when all labels are known.
+  let e = S.expr()
+  S.expect(";")
+  result = CStmt(kind: sSwitch, e: S.cast2(e, tLong), line: line)
+  S.C.waiting.add result
+
+proc fillGotos(S: var Parser) {.role: truthBuilder.} =
+  for s in S.C.waiting:
+    for i, name in S.C.places:
+      s.body.add CStmt(kind: sCase, first: int64(i + 1), last: int64(i + 1), line: s.line)
+      s.body.add CStmt(kind: sGoto, name: name, line: s.line)
+    s.body.add CStmt(kind: sDefault, line: s.line)
+    s.body.add CStmt(kind: sExpr, e: node(eBuiltin, tVoid), line: s.line)
+    s.body[^1].e.name = "unreachable"
+
 proc statement(S: var Parser): seq[CStmt] =
   ## One statement; a declaration of several names gives several.
   let t = S.tok
@@ -1065,7 +1093,9 @@ proc statement(S: var Parser): seq[CStmt] =
     of "goto":
       s.kind = sGoto
       s.name = S.ahead(1).text
-      if S.ahead(1).kind != tkIdent: refuse("goto to a computed place")
+      if s.name == "*":
+        S.p += 2
+        return @[S.computedGoto(t.line)]
       S.p += 2
       S.expect(";")
       return @[s]
@@ -1222,6 +1252,8 @@ proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
   R.S.depth = 0
   let c = Ctx(R.S.ctx)
   c.fn = name
+  c.places = @[]
+  c.waiting = @[]
   c.held = nil
   c.result = m.f.typ.inner
   c.scopes = @[initTable[string, CSym]()]
@@ -1234,6 +1266,7 @@ proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
       result.params.add s
     let B = R.S.statement()
     result.body = B[0].body
+    R.S.fillGotos
   except Refused as e:
     result.refused = "line " & $R.S.tok.line & ": " & e.msg
   c.scopes = @[]
