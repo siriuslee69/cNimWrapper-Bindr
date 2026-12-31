@@ -17,7 +17,7 @@
 ## tokens, nesting has a limit, and a declaration that is not understood is
 ## skipped to its `;` and listed. It is never guessed.
 
-import std/[strutils, sequtils, tables]
+import std/[strutils, sequtils, tables, sets]
 import ../types
 import ../level1/constexpr
 import runePragmas
@@ -29,6 +29,7 @@ type
     vector*: int
 
   Attrs* = object
+    counted*: string
     mode*: int             ## mode(byte): the width in bytes, whatever the type says
     packed*, forbidden*, noReturn*, used*: bool
     always*, never*: bool                 ## always_inline, noinline
@@ -50,6 +51,7 @@ type
     p*: int
     U*: Unit
     typedefs*: Table[string, CType]
+    inRows*: HashSet[string]        ## tags of which there are arrays: `struct cqe row[2]`
     inBody*: bool                   ## inside of a function: a struct written here may repeat a name
     tags*: Table[string, string]    ## struct tag -> the name it got in this function
     steps*: Table[string, int]      ## a typedef with `aligned(4)` of its own: it may raise or lower the step
@@ -65,7 +67,7 @@ type
 
 const
   modes = {"QI": 1, "byte": 1, "HI": 2, "SI": 4, "DI": 8, "word": 8, "pointer": 8, "TI": 16}.toTable
-  maxNesting = 80
+  maxNesting = 400
   qualifiers* = ["const", "volatile", "restrict", "__restrict", "__restrict__", "__const",
     "register", "auto", "__volatile__", "_Atomic", "__extension__", "_Nonnull", "_Nullable",
     "__inline", "__inline__", "inline", "extern", "static", "_Noreturn", "__signed__",
@@ -168,6 +170,8 @@ proc attributes*(S: var Parser) {.role: parser.} =
           S.lastAttrs = before
           S.lastAttrs.align = max(S.lastAttrs.align, n)
         of "used": S.lastAttrs.used = true
+        of "counted_by":
+          if S.T[i + 1].text == "(": S.lastAttrs.counted = S.T[i + 2].text
         of "mode":
           if S.T[i + 1].text == "(": S.lastAttrs.mode = modes.getOrDefault(S.T[i + 2].text.replace("_", ""))
         of "vector_size":
@@ -249,6 +253,7 @@ proc recordBody(S: var Parser, D: var Decl) {.role: parser.} =
       S.attributes()
       f.align = S.lastAttrs.align
       f.packed = S.lastAttrs.packed
+      f.counted = S.lastAttrs.counted
       addField(S, D, f, D.name)
       if not S.accept(","): break
     S.expect(";")

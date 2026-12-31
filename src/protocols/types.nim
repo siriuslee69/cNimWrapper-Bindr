@@ -54,6 +54,7 @@ type
     bits*: int             ## bit field width, 0 = an ordinary field
     align*: int            ## bytes asked for with aligned(n), 0 = the type's own
     packed*: bool
+    counted*: string       ## counted_by(n): the field beside it that says how many there are
 
   DeclKind* = enum
     dkFunction, dkTypedef, dkRecord, dkEnum, dkConst

@@ -13,7 +13,7 @@
 ## What is not understood raises Refused with the reason; bodyOf hands it on in
 ## `refused`. Nothing is left out silently.
 
-import std/[strutils, tables, options, sequtils]
+import std/[strutils, tables, options, sequtils, sets]
 import ../types, ../types_tree
 import ../level0/lexer
 import ../level1/constexpr
@@ -163,6 +163,20 @@ proc field(S: Parser, e: CExpr, name: string): CExpr {.role: parser.} =
     result = node(eField, ft, result)
     result.name = f.name
 
+proc counterOf*(S: Parser, e: CExpr): CExpr {.role: parser.} =
+  ## p->items, declared with counted_by(n)  ->  p->n; nil when nobody wrote down a length.
+  var x = e
+  while x.kind in {eCast, eDecay, eAddr} and x.kids.len > 0: x = x.kids[0]
+  if x.kind == eIndex and x.kids[1].kind == eInt and x.kids[1].value.i == 0: x = x.kids[0]
+  while x.kind in {eCast, eDecay}: x = x.kids[0]
+  if x.kind != eField: return
+  var base = x.kids[0]
+  for f in S.record(S.plain(base.typ).name).fields:
+    if f.name != x.name or f.counted.len == 0: continue
+    ## the field may stand in an unnamed struct, the length in the one around it
+    while base.kind == eField and S.fieldPath(S.record(S.plain(base.typ).name), f.counted).len == 0: base = base.kids[0]
+    if S.fieldPath(S.record(S.plain(base.typ).name), f.counted).len > 0: return S.field(base, f.counted)
+
 proc index(S: Parser, a, b: CExpr): CExpr {.role: math.} =
   var
     x: CExpr = a
@@ -306,7 +320,11 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
     result = node(eBuiltin, tUlong, S.cast2(A[0], tVoidPtr), A[1])
     result.name = name
     return
-  of "counted_by_ref": return S.cast2(whole(0, tInt), tVoidPtr)
+  of "counted_by_ref":
+    ## the kernel's allocators write the length through this address
+    let c = S.counterOf(A[0])
+    if c == nil: return S.cast2(whole(0, tInt), tVoidPtr)
+    return node(eAddr, pointerTo(c.typ), c)
   of "assume_aligned", "launder", "extract_return_addr": return A[0]
   of "isdigit": return S.binary("<", S.binary("-", S.cast2(A[0], tUint), whole(48, tUint)), whole(10, tUint))
   of "is_constant_evaluated": return whole(0, tInt)
@@ -510,7 +528,7 @@ proc postfix(S: var Parser, e0: CExpr): CExpr {.role: parser.} =
 proc unary(S: var Parser): CExpr =
   inc S.depth
   defer: dec S.depth
-  if S.depth > 250: refuse("nested too deeply")      ## each step takes six calls of this program's own stack
+  if S.depth > 600: refuse("nested too deeply")      ## each step takes six calls of this program's own stack
   let t = S.tok
   if t.kind == tkIdent:
     if t.text == "sizeof":
@@ -1174,6 +1192,9 @@ proc readFile*(L: Lexed): Reading {.role: orchestrator.} =
   result.S = Parser(T: L.tokens, ctx: Ctx())
   result.S.H = Hooks(typeOf: hookTypeOf, constant: hookConstant, isType: hookIsType, global: hookGlobal,
     function: hookFunction)
+  for i in 0 ..< L.tokens.len - 3:
+    if L.tokens[i].text in ["struct", "union"] and L.tokens[i + 3].text == "[" and L.tokens[i + 1].kind == tkIdent and
+        L.tokens[i + 2].kind == tkIdent: result.S.inRows.incl L.tokens[i + 1].text
   result.S.run(strict = false)
 
 proc hasBody*(R: Reading, name: string): bool {.role: parser.} = name in R.S.C.bodies
