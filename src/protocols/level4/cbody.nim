@@ -1204,6 +1204,8 @@ proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
   c.held = nil
   c.result = m.f.typ.inner
   c.scopes = @[initTable[string, CSym]()]
+  R.S.inBody = true
+  R.S.tags.clear
   try:
     for p in m.f.typ.params:
       let s = R.S.newSym(syParam, p.name, p.typ)
@@ -1214,6 +1216,8 @@ proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
   except Refused as e:
     result.refused = "line " & $R.S.tok.line & ": " & e.msg
   c.scopes = @[]
+  R.S.inBody = false
+  R.S.tags.clear
 
 proc initOf*(R: var Reading, y: CSym): tuple[e: CExpr, refused: string] {.role: orchestrator.} =
   ## The starting value of a global variable; nil when it has none.

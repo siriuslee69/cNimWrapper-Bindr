@@ -50,6 +50,8 @@ type
     p*: int
     U*: Unit
     typedefs*: Table[string, CType]
+    inBody*: bool                   ## inside of a function: a struct written here may repeat a name
+    tags*: Table[string, string]    ## struct tag -> the name it got in this function
     steps*: Table[string, int]      ## a typedef with `aligned(4)` of its own: it may raise or lower the step
     index*: Table[string, int]      ## "kind name" -> place in U.decls
     anon*: int
@@ -251,6 +253,16 @@ proc recordBody(S: var Parser, D: var Decl) {.role: parser.} =
       if not S.accept(","): break
     S.expect(";")
 
+proc tagHere(S: var Parser, tag: string, kind: DeclKind): string {.role: parser.} =
+  ## Two functions may both hold a `struct rec {..}` with other fields: the later one gets a name of its own.
+  result = tag
+  if not S.inBody: return
+  let i = S.index.getOrDefault($kind & tag, -1)
+  if S.isAt("{") and i >= 0 and S.U.decls[i].complete:
+    inc S.anon
+    S.tags[tag] = tag & "_in" & $S.anon
+  result = S.tags.getOrDefault(tag, tag)
+
 proc putDecl(S: var Parser, D: Decl) {.role: truthBuilder.} =
   ## Later, fuller knowledge of the same thing replaces the earlier one.
   var
@@ -278,6 +290,7 @@ proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
   if D.name.len == 0:
     inc S.anon
     D.name = hint & "anon" & $S.anon
+  else: D.name = S.tagHere(D.name, dkRecord)
   result = CType(kind: ckRecord, name: D.name, isUnion: D.isUnion)
   if not S.isAt("{"):
     putDecl(S, D)
@@ -313,6 +326,7 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
   if D.name.len == 0:
     inc S.anon
     D.name = hint & "anon" & $S.anon
+  else: D.name = S.tagHere(D.name, dkEnum)
   result = CType(kind: ckEnum, name: D.name)
   if S.accept(":"): discard S.declSpecs("")
   if not S.accept("{"):
