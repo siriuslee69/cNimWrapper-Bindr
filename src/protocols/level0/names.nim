@@ -41,7 +41,7 @@ func clean*(s: string): string {.role: sanitizer.} =
 func quoted*(s: string): string {.role: sanitizer.} =
   ## For fields and parameters: keywords stay readable inside backticks.
   result = clean(s)
-  if result.toLowerAscii in keywords or result == "result": result = "`" & result & "`"
+  if result.replace("_", "").toLowerAscii in keywords or result == "result": result = "`" & result & "`"
 
 proc reserve*(B: var NameBook, name: string) {.role: truthBuilder.} =
   B.taken.incl fold(name)
@@ -68,7 +68,7 @@ proc give*(B: var NameBook, kind, cName, suffix: string): string {.role: truthBu
     n: int = 1
   if key in B.given: return B.given[key]
   result = clean(cName)
-  if result.toLowerAscii in keywords or fold(result) in B.taken: result &= suffix
+  if result.replace("_", "").toLowerAscii in keywords or fold(result) in B.taken: result &= suffix
   while fold(result) in B.taken:
     inc n
     result = clean(cName) & suffix & $n

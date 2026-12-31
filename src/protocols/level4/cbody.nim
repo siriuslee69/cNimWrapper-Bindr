@@ -828,6 +828,8 @@ proc declaration(S: var Parser): seq[CStmt] {.role: parser.} =
     if f.name.len == 0: refuse("a declaration without a name")
     if sp.typedefd:
       S.typedefs[f.name] = f.typ
+      S.steps.del(f.name)
+      if S.lastAttrs.align > 0: S.steps[f.name] = S.lastAttrs.align
       if not S.accept(","): break
       continue
     let isFn = f.typ.kind == ckFunction
@@ -1076,6 +1078,7 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
   result.noReturn = old.noReturn or y.noReturn
   result.weak = old.weak or y.weak
   result.always = old.always or y.always
+  if y.alias.len > 0: result.alias = y.alias
   result.never = old.never or y.never
   result.align = max(old.align, y.align)
   if y.section.len > 0: result.section = y.section
@@ -1092,6 +1095,7 @@ proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuil
   y.section = a.section
   y.label = a.label
   y.weak = a.weak
+  y.alias = a.alias
   y.align = a.align
   y = keep(S.C.syms.getOrDefault(f.name), y)
   S.C.syms[f.name] = y
@@ -1110,6 +1114,7 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   y.forbidden = a.forbidden
   y.noReturn = a.noReturn
   y.always = a.always
+  y.alias = a.alias
   y.never = a.never
   y.section = a.section
   y.label = a.label
@@ -1140,7 +1145,8 @@ proc symbol*(R: Reading, name: string): CSym {.role: parser.} = R.S.C.syms.getOr
 iterator wantedNames*(R: Reading): CSym =
   ## Functions with a body and variables of the file itself, in their order.
   for name, y in R.S.C.syms:
-    if y.wanted and ((y.kind == syFunc and name in R.S.C.bodies) or (y.kind == syGlobal and not y.isExtern)): yield y
+    if y.wanted and (y.alias.len > 0 or (y.kind == syFunc and name in R.S.C.bodies) or
+        (y.kind == syGlobal and not y.isExtern)): yield y
 
 proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
   ## The tree of one function. A reason in `refused` when it was not understood.

@@ -34,7 +34,20 @@ proc quotedEnd(s: string, start: int): int {.role: parser.} =
     result += (if s[result] == '\\': 2 else: 1)
   result = min(result + 1, s.len)
 
-proc addLine(L: var seq[Token], s: string, line: int, wanted: bool) {.role: parser.} =
+proc readPack(P: var seq[int], s: string) {.role: truthBuilder.} =
+  ## #pragma pack(1)  pack()  pack(push, 1)  pack(pop)   P: what push has put aside, the live number last
+  let a = s.find('(')
+  let b = s.find(')')
+  if s.find("pack") < 0 or a < 0 or b < a: return
+  for part in s[a + 1 ..< b].split(','):
+    let w = part.strip
+    if w == "push": P.add P[^1]
+    elif w == "pop":
+      if P.len > 1: P.setLen(P.len - 1)
+    elif w.len == 0: P[^1] = 0
+    elif w.allCharsInSet(Digits): P[^1] = parseInt(w)
+
+proc addLine(L: var seq[Token], s: string, line: int, wanted: bool, pack: int = 0) {.role: parser.} =
   var
     i, j: int = 0
     kind: TokenKind = tkPunct
@@ -61,7 +74,7 @@ proc addLine(L: var seq[Token], s: string, line: int, wanted: bool) {.role: pars
     else:
       if s.continuesWith(threeDots, i): j = i + 3
       elif i + 1 < s.len and s[i .. i + 1] in pairs: j = i + 2
-    L.add Token(kind: kind, text: s[i ..< j], wanted: wanted, line: line)
+    L.add Token(kind: kind, text: s[i ..< j], wanted: wanted, line: line, pack: pack)
     i = j
 
 proc tokenize*(s: string): seq[Token] {.role: parser.} =
@@ -95,6 +108,7 @@ proc readDefine(L: var Lexed, s: string, wanted: bool) {.role: parser.} =
 proc lex*(text: string, isWanted: proc(file: string): bool): Lexed {.role: parser.} =
   ## text: output of the C preprocessor. isWanted: is this file ours?
   var
+    packs: seq[int] = @[0]
     wanted: bool = false
     line: int = 0
     marker: tuple[ok: bool, file: string, line: int] = (false, "", 0)
@@ -102,7 +116,9 @@ proc lex*(text: string, isWanted: proc(file: string): bool): Lexed {.role: parse
     inc line
     if s.len == 0: continue
     if s[0] != '#':
-      addLine(result.tokens, s, line, wanted)
+      addLine(result.tokens, s, line, wanted, packs[^1])
+    elif s.startsWith("#pragma"):
+      readPack(packs, s)
     elif s.startsWith("#define "):
       readDefine(result, s, wanted)
     elif s.startsWith("#undef "):

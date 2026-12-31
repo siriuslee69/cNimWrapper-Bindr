@@ -29,10 +29,11 @@ type
     vector*: int
 
   Attrs* = object
+    mode*: int             ## mode(byte): the width in bytes, whatever the type says
     packed*, forbidden*, noReturn*: bool
     always*, never*: bool                 ## always_inline, noinline
     align*, vector*: int
-    cleanup*, section*, label*: string    ## label: __asm__("name"), the real name of a function
+    cleanup*, section*, label*, alias*: string    ## label: __asm__("name"), the real name of a function
     weak*: bool
 
   ## Hooks: what only the reader of function bodies can answer (level3/cbody.nim).
@@ -49,6 +50,7 @@ type
     p*: int
     U*: Unit
     typedefs*: Table[string, CType]
+    steps*: Table[string, int]      ## a typedef with `aligned(4)` of its own: it may raise or lower the step
     index*: Table[string, int]      ## "kind name" -> place in U.decls
     anon*: int
     depth*: int
@@ -60,6 +62,7 @@ type
   Refused* = object of CatchableError
 
 const
+  modes = {"QI": 1, "byte": 1, "HI": 2, "SI": 4, "DI": 8, "word": 8, "pointer": 8, "TI": 16}.toTable
   maxNesting = 80
   qualifiers* = ["const", "volatile", "restrict", "__restrict", "__restrict__", "__const",
     "register", "auto", "__volatile__", "_Atomic", "__extension__", "_Nonnull", "_Nullable",
@@ -128,17 +131,24 @@ proc attributes*(S: var Parser) {.role: parser.} =
   ## __attribute__((packed, aligned(16), vector_size(16))), __asm__("x"), _Alignas(8)
   var
     start: int = 0
+    n: int = 0
+    before: Attrs = Attrs()      ## working out a size reads types, and they bring attributes of their own
   while true:
     if S.isAt("__attribute__") or S.isAt("__attribute") or S.isAt("__declspec") or S.isAt("_Alignas") or S.isAt("alignas"):
       let alignas = S.tok.text in ["_Alignas", "alignas"]
       inc S.p
       start = S.p
       S.skipBalanced("(", ")")
-      if alignas: S.lastAttrs.align = S.alignment(start)
+      if alignas:
+        before = S.lastAttrs
+        n = S.alignment(start)
+        S.lastAttrs = before
+        S.lastAttrs.align = n
       for i in start ..< S.p:
         case S.T[i].text.strip(chars = {'_'})
         of "packed": S.lastAttrs.packed = true
         of "error": S.lastAttrs.forbidden = true
+        of "alias": S.lastAttrs.alias = textOf(S.T[i + 2].text)
         of "always_inline": S.lastAttrs.always = true
         of "noinline": S.lastAttrs.never = true
         of "noreturn": S.lastAttrs.noReturn = true
@@ -150,7 +160,13 @@ proc attributes*(S: var Parser) {.role: parser.} =
             S.lastAttrs.section.add textOf(S.T[k].text)
             inc k
         of "cleanup": S.lastAttrs.cleanup = S.T[i + 2].text
-        of "aligned": S.lastAttrs.align = max(S.lastAttrs.align, S.alignment(i + 1))
+        of "aligned":
+          before = S.lastAttrs
+          n = S.alignment(i + 1)
+          S.lastAttrs = before
+          S.lastAttrs.align = max(S.lastAttrs.align, n)
+        of "mode":
+          if S.T[i + 1].text == "(": S.lastAttrs.mode = modes.getOrDefault(S.T[i + 2].text.replace("_", ""))
         of "vector_size":
           if S.T[i + 1].text == "(" and S.T[i + 2].kind == tkNumber:
             S.lastAttrs.vector = int(evaluate(@[S.T[i + 2]], nil).i)
@@ -250,6 +266,7 @@ proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
   var
     D: Decl = Decl(kind: dkRecord, isUnion: S.isAt("union"), wanted: S.tok.wanted)
     outer: Attrs = Attrs()
+    before: Attrs = S.lastAttrs      ## words in front of `struct` belong to the variable, not to the type
   inc S.p
   S.lastAttrs = Attrs()
   S.attributes()
@@ -263,7 +280,9 @@ proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
   result = CType(kind: ckRecord, name: D.name, isUnion: D.isUnion)
   if not S.isAt("{"):
     putDecl(S, D)
+    S.lastAttrs = before
     return
+  D.pack = S.tok.pack
   inc S.depth
   if S.depth > maxNesting: refuse("nested too deeply")
   S.recordBody(D)
@@ -273,7 +292,8 @@ proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
   D.complete = true
   D.packed = S.lastAttrs.packed
   D.align = S.lastAttrs.align
-  S.lastAttrs = Attrs()
+  if before.section.len == 0: before.section = S.lastAttrs.section
+  S.lastAttrs = before
   putDecl(S, D)
 
 proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
@@ -282,6 +302,8 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
     D: Decl = Decl(kind: dkEnum, wanted: S.tok.wanted)
     next: ConstValue = intConst(0)
     name: string = ""
+    outer: Attrs = S.lastAttrs
+  S.lastAttrs = Attrs()
   inc S.p
   S.attributes()
   if S.tok.kind == tkIdent:
@@ -293,6 +315,7 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
   result = CType(kind: ckEnum, name: D.name)
   if S.accept(":"): discard S.declSpecs("")
   if not S.accept("{"):
+    S.lastAttrs = outer
     return
   while not S.accept("}"):
     if S.tok.kind != tkIdent: refuse("enum " & D.name & " at '" & S.tok.text & "'")
@@ -307,6 +330,9 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
     if not S.accept(",") and not S.isAt("}"): refuse("enum " & D.name)
   D.complete = true
   S.attributes()
+  D.packed = S.lastAttrs.packed
+  D.bytes = S.lastAttrs.mode
+  S.lastAttrs = outer
   putDecl(S, D)
 
 proc declSpecs*(S: var Parser, hint: string): Specs =
@@ -451,6 +477,20 @@ proc declarator*(S: var Parser, base: CType): CField =
   else:
     result.typ = t
 
+proc widthType(t: CType, bytes: int): CType {.role: helper.} =
+  ## `typedef int DItype __attribute__((mode(DI)))`: the sign of the type, the width of the mode
+  const
+    plain: array[5, string] = ["int8", "cshort", "cint", "clonglong", "int128"]
+    above: array[5, string] = ["uint8", "cushort", "cuint", "culonglong", "uint128"]
+  let i = (case bytes
+    of 1: 0
+    of 2: 1
+    of 4: 2
+    of 8: 3
+    else: 4)
+  if t.kind != ckBase: return t
+  result = base(if t.name[0] in {'u'} or t.name in ["cuint", "cushort", "culong", "culonglong", "cuchar"]: above[i] else: plain[i])
+
 proc vectorType(t: CType, bytes: int): CType {.role: helper.} =
   ## `typedef float __m128 __attribute__((vector_size(16)))`
   result = CType(kind: ckVector, inner: t, count: bytes)
@@ -488,8 +528,10 @@ proc external(S: var Parser) {.role: orchestrator.} =
     if f.name.len == 0: refuse("declaration without a name")
     if sp.typedefd:
       if S.lastAttrs.vector > 0: f.typ = vectorType(f.typ, S.lastAttrs.vector)
-      if f.name in wellKnown: f.typ = base(wellKnown[f.name])
+      if S.lastAttrs.mode > 0: f.typ = widthType(f.typ, S.lastAttrs.mode)
+      if f.name in wellKnown and not (f.name == "wchar_t" and S.H.function != nil): f.typ = base(wellKnown[f.name])
       S.typedefs[f.name] = f.typ
+      if S.lastAttrs.align > 0: S.steps[f.name] = S.lastAttrs.align
       putDecl(S, Decl(kind: dkTypedef, name: f.name, typ: f.typ, wanted: wanted))
     elif f.typ.kind == ckFunction:
       D = Decl(kind: dkFunction, name: f.name, typ: f.typ, wanted: wanted, inlined: sp.isStatic or sp.inlined)

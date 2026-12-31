@@ -24,6 +24,7 @@ type
     text*: string
     wanted*: bool          ## from a header we were asked to wrap (not a system one)
     line*: int
+    pack*: int             ## the number of the last `#pragma pack(1)` above it; 0: none
 
   Macro* {.role: rawData.} = object
     ## One `#define` that is still alive at the end of the header.
@@ -64,9 +65,11 @@ type
     fields*: seq[CField]
     complete*: bool        ## a record whose body was seen
     isUnion*: bool
-    packed*: bool
+    packed*: bool          ## of an enum: the smallest number type that holds every value
     inlined*: bool         ## `static inline`: lives only in the header
     align*: int
+    bytes*: int            ## of an enum with `mode(byte)`: how wide it was told to be
+    pack*: int             ## `#pragma pack(4)`: no field asks for more than this
     values*: seq[tuple[name: string, value: ConstValue]]
     value*: ConstValue
     wanted*: bool

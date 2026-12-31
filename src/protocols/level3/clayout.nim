@@ -49,6 +49,12 @@ proc bytesOf*(S: Parser, t: CType): int
 proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int]
 
 proc stepOf*(S: Parser, t: CType): int {.role: math.} =
+  ## Its address is a multiple of this. A typedef on the way may have named another number.
+  var
+    n: CType = t
+  while n != nil and n.kind == ckNamed:
+    if n.name in S.steps: return S.steps[n.name]
+    n = S.typedefs.getOrDefault(n.name)
   let p = S.plain(t)
   case p.kind
   of ckArray: result = S.stepOf(p.inner)
@@ -59,14 +65,18 @@ proc stepOf*(S: Parser, t: CType): int {.role: math.} =
 
 func up(n, step: int): int {.role: math.} = (n + step - 1) div step * step
 
+proc fieldStep*(S: Parser, D: Decl, f: CField): int {.role: math.} =
+  ## The step of one field: `packed` takes away what its type asks for, `aligned` adds to it.
+  result = max(f.align, (if D.packed or f.packed: 1 else: S.stepOf(f.typ)))
+  if D.pack > 0: result = min(result, D.pack)
+
 proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int] {.role: math.} =
   var
     at: int = 0          ## in bits
     wide, a, most: int = 0
   result.align = 1
   for f in D.fields:
-    a = (if D.packed or f.packed: 1 else: S.stepOf(f.typ))
-    a = max(a, f.align)
+    a = S.fieldStep(D, f)
     if D.isUnion: at = 0
     if f.bits < 0:
       at = up(at, S.bytesOf(f.typ) * 8)
@@ -74,7 +84,7 @@ proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int] {.role:
       continue
     if f.bits > 0:
       wide = S.bytesOf(f.typ) * 8
-      if not (D.packed or f.packed) and at div wide != (at + f.bits - 1) div wide: at = up(at, wide)
+      if not (D.packed or f.packed or D.pack > 0) and at div wide != (at + f.bits - 1) div wide: at = up(at, wide)
       result.P.add Place(byte: at div 8, bit: at mod 8)
       at += f.bits
     else:
@@ -86,6 +96,29 @@ proc places*(S: Parser, D: Decl): tuple[P: seq[Place], size, align: int] {.role:
   result.align = max(result.align, D.align)
   result.size = up(up(most, 8) div 8, result.align)
 
+func fits(D: Decl, bits: int): bool {.role: math.} =
+  ## Every value of an enum in that many bits, with a sign as soon as one value is below zero.
+  var
+    below: bool = false
+    n: int = bits
+  for v in D.values: below = below or (v.value.kind == cvInt and v.value.i < 0)
+  if below: dec n
+  result = true
+  for v in D.values:
+    if v.value.kind == cvUint and v.value.i < 0: return false      ## the highest bit of 64 is in use
+    if v.value.i > (1'i64 shl n) - 1 or v.value.i < -(1'i64 shl n): return false
+
+proc enumBytes*(S: Parser, name: string): int {.role: math.} =
+  ## 4, as an int. `__packed` shrinks it to 1 or 2, a value past 32 bits makes it 8 (gcc).
+  let i = S.index.getOrDefault($dkEnum & name, -1)
+  result = 4
+  if i < 0: return
+  let D = S.U.decls[i]
+  if D.bytes > 0: return D.bytes
+  if D.packed and D.fits(8): return 1
+  if D.packed and D.fits(16): return 2
+  if not D.fits(32): result = 8
+
 proc bytesOf*(S: Parser, t: CType): int =
   ## Bytes. An open array counts 0, void and functions 1, as gcc does.
   let p = S.plain(t)
@@ -94,7 +127,7 @@ proc bytesOf*(S: Parser, t: CType): int =
   of ckBase:
     if p.name notin sizes: refuse("size of " & p.name)
     result = sizes[p.name]
-  of ckEnum: result = 4
+  of ckEnum: result = S.enumBytes(p.name)
   of ckPointer: result = pointerSize
   of ckVaList: result = 24
   of ckVector: result = p.count

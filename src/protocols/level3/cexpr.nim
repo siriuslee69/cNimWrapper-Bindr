@@ -224,6 +224,7 @@ proc promote*(S: Parser, e: CExpr): CExpr {.role: math.} =
   if result.kind == eField: n = bitsOf(S.record(S.plain(result.kids[0].typ).name), result.name)
   let size = S.bytesOf(result.typ)
   if size < 4 or (n > 0 and (n < 32 or (n == 32 and S.isSigned(result.typ)))): result = S.cast2(result, tInt)
+  elif S.plain(result.typ).kind == ckEnum and size == 8: result = S.cast2(result, (if S.isSigned(result.typ): tLong else: tUlong))
   elif S.plain(result.typ).kind == ckEnum: result = S.cast2(result, (if S.isSigned(result.typ): tInt else: tUint))
 
 func rank(t: string): int {.role: math.} =
