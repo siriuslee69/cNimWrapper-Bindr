@@ -2,10 +2,10 @@
 ## [project] in configs/default.toml.
 when fileExists(thisDir() & "/../Augment-Tasks/src/preset.nims"):
   include "../Augment-Tasks/src/preset.nims"
-elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/preset.nims"):
-  include "submodules/Nimble-Tasks/src/preset.nims"
+elif fileExists(thisDir() & "/submodules/Augment-Tasks/src/preset.nims"):
+  include "submodules/Augment-Tasks/src/preset.nims"
 else:
-  {.error: "Nimble-Tasks/src/preset.nims not found: git submodule update --init submodules/Nimble-Tasks".}
+  {.error: "Augment-Tasks/src/preset.nims not found: git submodule update --init submodules/Augment-Tasks".}
 
 version       = projectValue("version")
 author        = projectValue("author")
@@ -46,7 +46,7 @@ task test_realworld_openssl, "The same for OpenSSL (builds it first, takes long)
 
 when fileExists(thisDir() & "/../Augment-Tasks/src/nimbleTasks.nims"):
   include "../Augment-Tasks/src/nimbleTasks.nims"
-elif fileExists(thisDir() & "/submodules/Nimble-Tasks/src/nimbleTasks.nims"):
-  include "submodules/Nimble-Tasks/src/nimbleTasks.nims"
+elif fileExists(thisDir() & "/submodules/Augment-Tasks/src/nimbleTasks.nims"):
+  include "submodules/Augment-Tasks/src/nimbleTasks.nims"
 else:
-  {.error: "Nimble-Tasks not found: git submodule update --init submodules/Nimble-Tasks".}
+  {.error: "Augment-Tasks not found: git submodule update --init submodules/Augment-Tasks".}

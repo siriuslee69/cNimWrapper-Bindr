@@ -19,7 +19,8 @@ builds/
 nimcache*/
 *.exe
 *.trash
-.otter/
+.otter/log/
+.otter/cache/
 .local/
 
 # built program in the repo root
