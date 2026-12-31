@@ -257,9 +257,9 @@ proc binary*(S: Parser, op: string, a0, b0: CExpr): CExpr {.role: math.} =
   let pa = S.isPtr(a.typ)
   let pb = S.isPtr(b.typ)
   if op in ["&&", "||"]:
-    result = S.settle(node(eLogic, tInt, a, b))
+    result = node(eLogic, tInt, a, b)
     result.op = op
-    return
+    return S.settle(result)
   if op in ["<<", ">>"]: t = bare(a.typ)
   elif op in ["==", "!=", "<", ">", "<=", ">="]:
     if pa and pb:
