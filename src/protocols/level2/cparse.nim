@@ -191,7 +191,8 @@ proc attributes*(S: var Parser) {.role: parser.} =
         of "noinline": S.lastAttrs.never = true
         # nothing the reader acts on, but the machine code is another one without them
         of "no_instrument_function", "no_stack_protector", "target", "optimize", "noclone", "zero_call_used_regs",
-            "patchable_function_entry", "nocf_check", "indirect_branch", "function_return", "regparm", "visibility":
+            "patchable_function_entry", "nocf_check", "indirect_branch", "function_return", "regparm", "visibility",
+            "cold", "hot", "alloc_size", "noipa", "flatten", "returns_twice", "preserve_most", "no_callee_saved_registers", "no_caller_saved_registers":
           S.lastAttrs.carried.add S.T[i].text & S.inBrackets(i + 1)
         of "ms_abi": S.lastAttrs.windows = true
         of "gnu_inline": S.lastAttrs.gnuInline = true
