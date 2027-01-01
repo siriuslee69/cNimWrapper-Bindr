@@ -85,6 +85,7 @@ proc places*(S: Parser, D: Decl): Layout {.role: math.} =
     if D.isUnion: at = 0
     if f.bits < 0:
       at = up(at, S.bytesOf(f.typ) * 8)
+      most = max(most, at)          ## at the end of a tight struct it is what makes it larger
       result.P.add Place(byte: at div 8)
       continue
     if f.bits > 0:
