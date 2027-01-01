@@ -148,9 +148,10 @@ suite "what a whole kernel asked for":
     let Q = read("struct s { int a; unsigned long long b : 1, c : 62; int d; }; struct s f;")
     check Q.S.bytesOf(Q.symbol("f").typ) == 16
 
-  # {.testKind: tkRegression, covers: "declSpecs", pins: "trusted_tpm2.c calls a variable bool".}
-  test "a variable may be called bool":
-    for c in ["int f(void) { unsigned char bool[3], *w = bool; return sizeof(bool) + (w - bool); }", "int f(void) { bool b = 1; return (bool)b; }"]:
+  # {.testKind: tkRegression, covers: "declSpecs", pins: "trusted_tpm2.c calls a variable bool, habanalabs one va_list".}
+  test "a variable may be called bool or va_list":
+    for c in ["int f(void) { unsigned char bool[3], *w = bool; return sizeof(bool) + (w - bool); }", "int f(void) { bool b = 1; return (bool)b; }",
+        "struct s { struct s *next; }; struct s *f(struct s *va_list) { return (va_list)->next; }"]:
       var R = read(c)
       check R.bodyOf("f").refused == ""
 
