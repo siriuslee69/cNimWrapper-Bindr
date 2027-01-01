@@ -318,6 +318,10 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
   of "object_size", "dynamic_object_size": 
     ## the C compiler answers this one: only it sees where an address came from
     if hasEffect(A[0]): return whole((if S.known(A[1]).get(0) >= 2: 0'i64 else: -1'i64), tUlong)
+    ## the room of the row itself (1), not of all that is around it (0)
+    let row = (if A[0].kind == eDecay: A[0].kids[0] else: A[0])
+    if strictRows and S.known(A[1]).get(0) == 1 and row.kind == eField and S.plain(row.typ).kind == ckArray and
+        S.plain(row.typ).count == 0: return whole(0, tUlong)
     result = node(eBuiltin, tUlong, S.cast2(A[0], tVoidPtr), A[1])
     result.name = name
     return

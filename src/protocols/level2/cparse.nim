@@ -97,6 +97,7 @@ const
 var
   ## Two things the switches of the C compiler decide. Set before reading.
   wordBytes*: int = 8       ## bytes of an address and of `long`: 8, or 4 for gcc -m32 and -m16
+  strictRows*: bool         ## -fstrict-flex-arrays=3: `char a[0]` has no room at all, only `char a[]` is open
   charSigned*: bool         ## without -funsigned-char: a plain char below zero stays below zero
 
 proc refuse*(m: string) {.noreturn.} = raise newException(Refused, m)
@@ -161,6 +162,8 @@ proc inBrackets(S: Parser, at: int): string {.role: parser.} =
   while i < S.T.high:
     if S.T[i].text == "(": inc n
     elif S.T[i].text == ")": dec n
+    ## `unsigned long` are two words, and stay two
+    if S.T[i].kind == tkIdent and S.T[i - 1].kind == tkIdent: result.add " "
     result.add S.T[i].text
     inc i
     if n == 0: return
@@ -194,6 +197,9 @@ proc attributes*(S: var Parser) {.role: parser.} =
             "patchable_function_entry", "nocf_check", "indirect_branch", "function_return", "regparm", "visibility",
             "cold", "hot", "alloc_size", "noipa", "flatten", "returns_twice", "preserve_most", "no_callee_saved_registers", "no_caller_saved_registers":
           S.lastAttrs.carried.add S.T[i].text & S.inBrackets(i + 1)
+        of "malloc", "const", "pure", "assume_aligned":
+          ## malloc(free, 1) names another routine, which may not stand above this one
+          if S.T[i].text.strip(chars = {'_'}) != "malloc" or S.T[i + 1].text != "(": S.lastAttrs.carried.add S.T[i].text & S.inBrackets(i + 1)
         of "ms_abi": S.lastAttrs.windows = true
         of "gnu_inline": S.lastAttrs.gnuInline = true
         of "noreturn": S.lastAttrs.noReturn = true

@@ -161,6 +161,21 @@ suite "what a whole kernel asked for":
       let f = "int f(void) { return " & c & "; }"
       check read(f).S.known(given(only(f))).get == n
 
+  # {.testKind: tkRegression, covers: "attributes", pins: "slab.h: what an allocator gives back was lost, and `unsigned long` became one word".}
+  test "what gcc may think of a routine from another file is kept as it was written":
+    let R = read("void *get(int a, unsigned long n) __attribute__((__alloc_size__(2), __malloc__)) __attribute__((assume_aligned(__alignof__(unsigned long long)))); void *use(void) { return get(0, 1); }")
+    check R.symbol("get").carried == @["__alloc_size__(2)", "__malloc__", "assume_aligned(__alignof__(unsigned long long))"]
+    check read("void drop(void *p); void *get(int a) __attribute__((malloc(drop, 1)));").symbol("get").carried.len == 0
+
+  # {.testKind: tkEdgeCase, covers: "builtin".}
+  test "a row of length 0 has no room, an open one is asked for in C":
+    strictRows = true
+    defer: strictRows = false
+    let c = "struct s { int n; char none[0]; char open[]; } *p; unsigned long f(void) { return __builtin_object_size(p->"
+    check read(c & "none, 1); }").S.known(given(only(c & "none, 1); }"))).get == 0
+    check given(only(c & "none, 0); }")).kind == eBuiltin
+    check given(only(c & "open, 1); }")).kind == eBuiltin
+
   # {.testKind: tkRegression, covers: "statement", pins: "rt5659.c: a thousand cases in a row were read one inside the other".}
   test "two thousand cases in a row":
     var t = "int f(int n) { switch (n) {"
