@@ -127,11 +127,12 @@ proc numberOf(S: Parser, s: string): CExpr {.role: parser.} =
   let longs = tail.count('l')
   let hex = low.len > 1 and low[0] == '0'
   let bits = cast[uint64](v.i)
+  let longest = (if wordBytes == 4: uint64(high(uint32)) else: high(uint64))
   var t: CType = nil
   if longs == 0 and not u and bits <= uint64(high(int32)): t = tInt
   elif longs == 0 and (u or hex) and bits <= uint64(high(uint32)): t = tUint
-  elif longs < 2 and not u and bits <= uint64(high(int64)): t = tLong
-  elif longs < 2: t = tUlong
+  elif longs < 2 and not u and bits <= longest shr 1: t = tLong
+  elif longs < 2 and (u or hex) and bits <= longest: t = tUlong
   elif not u and bits <= uint64(high(int64)): t = base("clonglong")
   else: t = base("culonglong")
   result = whole(v.i, t)
@@ -1165,6 +1166,8 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
   result.always = old.always or y.always
   if y.alias.len > 0: result.alias = y.alias
   result.never = old.never or y.never
+  for a in y.carried:
+    if a notin result.carried: result.carried.add a
   result.align = max(old.align, y.align)
   if y.section.len > 0: result.section = y.section
   if y.label.len > 0: result.label = y.label
@@ -1217,6 +1220,7 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   y.used = a.used
   y.inlined = onlyCopies(sp, a)
   y.never = a.never
+  y.carried = a.carried
   y.section = a.section
   y.label = a.label
   y.weak = a.weak

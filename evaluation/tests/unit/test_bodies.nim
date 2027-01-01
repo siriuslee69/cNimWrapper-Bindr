@@ -123,6 +123,42 @@ suite "what a whole kernel asked for":
     check copies("extern inline __attribute__((gnu_inline)) int f(void) { return 1; }")
     check copies("static inline __attribute__((gnu_inline)) int f(void) { return 1; }")
 
+  # {.testKind: tkRegression, covers: "calledAsWindows", pins: "calls of the firmware put their arguments into the wrong registers".}
+  test "ms_abi belongs to the function, wherever it is written":
+    proc windows(c: string): bool =
+      let R = read(c)
+      var t = R.S.plain(R.symbol("f").typ)
+      if t.kind == ckPointer: t = R.S.plain(t.inner)
+      result = t.windows
+    check windows("extern long __attribute__((ms_abi)) f(long a);")
+    check windows("extern long f(long a) __attribute__((ms_abi));")
+    check windows("extern long (__attribute__((ms_abi)) *f)(long a);")
+    check windows("typedef long run_t(long a); extern run_t __attribute__((ms_abi)) *f;")
+    check not windows("typedef long run_t(long a); extern run_t __attribute__((ms_abi)) *g; extern run_t *f;")
+    check not windows("extern long f(long (__attribute__((ms_abi)) *g)(long a));")
+
+  # {.testKind: tkEdgeCase, covers: "bytesOf stepOf numberOf".}
+  test "with 32 bits an address and a long take 4 bytes, and nothing small needs a step of 8":
+    wordBytes = 4
+    defer: wordBytes = 8
+    let R = read("struct s { char a; long long b; long c; void *d; }; struct s f; extern char g[sizeof(4000000000)];")
+    check R.S.bytesOf(R.symbol("f").typ) == 20
+    check R.S.stepOf(R.symbol("f").typ) == 4
+    check R.S.bytesOf(R.symbol("g").typ) == 8
+
+  # {.testKind: tkEdgeCase, covers: "cast2".}
+  test "a plain char has a sign where the C compiler gives it one":
+    proc answer(): int64 = known(read("int f(void) { return (char)200; }").S, given(only("int f(void) { return (char)200; }"))).get
+    check answer() == 200
+    charSigned = true
+    defer: charSigned = false
+    check answer() == -56
+
+  # {.testKind: tkRegression, covers: "attributes", pins: "notrace routines were traced".}
+  test "attributes only the C compiler acts on are handed on as written":
+    let y = read("static __attribute__((no_instrument_function)) __attribute__((target(\"sse2\"))) int f(void) { return 1; }").symbol("f")
+    check y.carried == @["no_instrument_function", "target(\"sse2\")"]
+
   # {.testKind: tkEdgeCase, covers: "primary".}
   test "one wide character is a number of its own size":
     let e = given(only("int f(void) { return u'T' + u'Ä'; }"))

@@ -25,3 +25,4 @@ nimcache*/
 
 # built program in the repo root
 /c_nim_wrapper_bindr
+/evaluation/tests/unit/test_bodies

@@ -63,6 +63,7 @@ type
     label*: string           ## its real name for the linker, when that is another one
     alias*: string           ## __attribute__((alias("x"))): only a second name for x
     always*, never*: bool    ## always_inline, noinline
+    carried*: seq[string]    ## other attributes the finished code needs, as they were written: target("sse2")
     weak*: bool              ## gives way when another file has the same name
     align*: int              ## __attribute__((aligned(n))) of the variable itself
     init*: CExpr

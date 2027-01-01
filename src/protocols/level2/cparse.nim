@@ -33,6 +33,8 @@ type
     mode*: int             ## mode(byte): the width in bytes, whatever the type says
     packed*, forbidden*, noReturn*, used*: bool
     always*, never*: bool                 ## always_inline, noinline
+    windows*: bool                        ## ms_abi: belongs to the function type, see `calledAsWindows`
+    carried*: seq[string]                 ## attributes handed on as they were written
     gnuInline*: bool                      ## `inline` means what it meant before 1999, see `onlyCopies` in cbody.nim
     align*, vector*: int
     cleanup*, section*, label*, alias*: string    ## label: __asm__("name"), the real name of a function
@@ -76,7 +78,7 @@ type
   Refused* = object of CatchableError
 
 const
-  modes = {"QI": 1, "byte": 1, "HI": 2, "SI": 4, "DI": 8, "word": 8, "pointer": 8, "TI": 16}.toTable
+  modes = {"QI": 1, "byte": 1, "HI": 2, "SI": 4, "DI": 8, "TI": 16}.toTable     ## and word, pointer: `wordBytes`
   maxNesting = 400
   qualifiers* = ["const", "volatile", "restrict", "__restrict", "__restrict__", "__const",
     "register", "auto", "__volatile__", "_Atomic", "__extension__", "_Nonnull", "_Nullable",
@@ -91,6 +93,11 @@ const
     "ptrdiff_t": "int", "wchar_t": "bindrWchar", "off_t": "int64", "FILE": "File0",
     "__u8": "uint8", "__u16": "uint16", "__u32": "uint32", "__u64": "uint64",
     "__s8": "int8", "__s16": "int16", "__s32": "int32", "__s64": "int64"}.toTable
+
+var
+  ## Two things the switches of the C compiler decide. Set before reading.
+  wordBytes*: int = 8       ## bytes of an address and of `long`: 8, or 4 for gcc -m32 and -m16
+  charSigned*: bool         ## without -funsigned-char: a plain char below zero stays below zero
 
 proc refuse*(m: string) {.noreturn.} = raise newException(Refused, m)
 
@@ -141,6 +148,23 @@ proc alignment(S: var Parser, at: int): int {.role: parser.} =
   result = int(S.H.constant(S).i)
   S.p = back
 
+proc widthOf(mode: string): int {.role: parser.} =
+  ## __attribute__((mode(DI))): a whole number of that many bytes
+  result = (if mode in ["word", "pointer"]: wordBytes else: modes.getOrDefault(mode))
+
+proc inBrackets(S: Parser, at: int): string {.role: parser.} =
+  ## `("sse2")`, as it was written; nothing when no bracket opens there.
+  var
+    n: int = 0
+    i: int = at
+  if S.T[at].text != "(": return ""
+  while i < S.T.high:
+    if S.T[i].text == "(": inc n
+    elif S.T[i].text == ")": dec n
+    result.add S.T[i].text
+    inc i
+    if n == 0: return
+
 proc attributes*(S: var Parser) {.role: parser.} =
   ## __attribute__((packed, aligned(16), vector_size(16))), __asm__("x"), _Alignas(8)
   var
@@ -165,6 +189,11 @@ proc attributes*(S: var Parser) {.role: parser.} =
         of "alias": S.lastAttrs.alias = textOf(S.T[i + 2].text)
         of "always_inline": S.lastAttrs.always = true
         of "noinline": S.lastAttrs.never = true
+        # nothing the reader acts on, but the machine code is another one without them
+        of "no_instrument_function", "no_stack_protector", "target", "optimize", "noclone", "zero_call_used_regs",
+            "patchable_function_entry", "nocf_check", "indirect_branch", "function_return", "regparm", "visibility":
+          S.lastAttrs.carried.add S.T[i].text & S.inBrackets(i + 1)
+        of "ms_abi": S.lastAttrs.windows = true
         of "gnu_inline": S.lastAttrs.gnuInline = true
         of "noreturn": S.lastAttrs.noReturn = true
         of "weak": S.lastAttrs.weak = true
@@ -184,7 +213,7 @@ proc attributes*(S: var Parser) {.role: parser.} =
         of "counted_by":
           if S.T[i + 1].text == "(": S.lastAttrs.counted = S.T[i + 2].text
         of "mode":
-          if S.T[i + 1].text == "(": S.lastAttrs.mode = modes.getOrDefault(S.T[i + 2].text.replace("_", ""))
+          if S.T[i + 1].text == "(": S.lastAttrs.mode = widthOf(S.T[i + 2].text.replace("_", ""))
         of "vector_size":
           if S.T[i + 1].text == "(" and S.T[i + 2].kind == tkNumber:
             S.lastAttrs.vector = int(evaluate(@[S.T[i + 2]], nil).i)
@@ -477,12 +506,23 @@ proc isParamStart*(S: Parser): bool {.role: parser.} =
      (t.text in S.typedefs and (S.H.isType == nil or S.H.isType(S, t.text))) or
      t.text in ["va_list", "__builtin_va_list", "typeof", "__typeof__", "typeof_unqual"]))
 
+proc calledAsWindows(S: Parser, t: CType): CType {.role: truthBuilder.} =
+  ## The function type somewhere behind t gets the mark; t itself may be shared and stays as it is.
+  var n: CType = t
+  while n.kind == ckNamed and n.name in S.typedefs: n = S.typedefs[n.name]
+  if n.kind notin {ckFunction, ckPointer, ckArray}: return t
+  result = CType()
+  result[] = n[]
+  if n.kind == ckFunction: result.windows = true
+  else: result.inner = S.calledAsWindows(n.inner)
+
 proc declarator*(S: var Parser, base: CType): CField =
   ## Pointers in front, then the name (or a bracketed inner part), then [n] and (...).
   var
     t: CType = base
     innerStart: int = -1
     innerEnd: int = 0
+    windows: bool = false
     counts: seq[int] = @[]
     v: ConstValue = ConstValue()
     P: tuple[P: seq[CField], variadic, unknown: bool] = (@[], false, false)
@@ -506,7 +546,10 @@ proc declarator*(S: var Parser, base: CType): CField =
     inc S.p
   S.attributes()
   if S.accept("("):
+    windows = S.lastAttrs.windows
+    S.lastAttrs.windows = false      ## it is not about what stands between these brackets
     P = S.paramList()
+    S.lastAttrs.windows = windows
     t = CType(kind: ckFunction, inner: t, params: P.P, variadic: P.variadic, unknown: P.unknown)
   while S.accept("["):
     while S.tok.text in ["static", "const", "restrict", "__restrict"]: inc S.p
@@ -528,6 +571,9 @@ proc declarator*(S: var Parser, base: CType): CField =
     S.p = resume
   else:
     result.typ = t
+  if S.lastAttrs.windows:
+    result.typ = S.calledAsWindows(result.typ)
+    S.lastAttrs.windows = false
 
 proc widthType(t: CType, bytes: int): CType {.role: helper.} =
   ## `typedef int DItype __attribute__((mode(DI)))`: the sign of the type, the width of the mode
@@ -577,6 +623,7 @@ proc external(S: var Parser) {.role: orchestrator.} =
     S.lastAttrs = specAttrs
     f = S.declarator(sp.typ)
     S.attributes()
+    if S.lastAttrs.windows: f.typ = S.calledAsWindows(f.typ)
     if f.name.len == 0: refuse("declaration without a name")
     if sp.typedefd:
       if S.lastAttrs.vector > 0: f.typ = vectorType(f.typ, S.lastAttrs.vector)

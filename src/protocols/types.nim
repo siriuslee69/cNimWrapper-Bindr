@@ -44,6 +44,7 @@ type
     count*: int            ## array length (-1 = open), vector bytes
     params*: seq[CField]
     variadic*: bool
+    windows*: bool         ## __attribute__((ms_abi)): arguments travel in the registers Windows and firmware use
     unknown*: bool         ## `int f();`: C does not say which arguments it takes
     isConst*, isVolatile*: bool
     isUnion*: bool

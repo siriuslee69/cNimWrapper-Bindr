@@ -54,7 +54,7 @@ proc enumSigned(S: Parser, name: string): bool {.role: parser.} =
     if v.value.kind == cvInt and v.value.i < 0: return true
 
 proc isSigned*(S: Parser, t: CType): bool {.role: parser.} =
-  ## The kernel builds with -funsigned-char: a plain char counts as unsigned.
+  ## A plain char is kept as an unsigned one; `cast2` minds its sign where `charSigned` asks for it.
   let p = S.plain(t)
   if p.kind == ckEnum: return S.enumSigned(p.name)
   result = p.kind == ckBase and p.name in signedNames
@@ -75,7 +75,7 @@ proc sameType*(S: Parser, a, b: CType, strict = false, deep = 0): bool {.role: p
   of ckArray, ckVector: result = (x.count == y.count or x.count < 0 or y.count < 0) and
     S.sameType(x.inner, y.inner, strict, deep + 1)
   of ckFunction:
-    if not S.sameType(x.inner, y.inner, strict, deep + 1): return false
+    if x.windows != y.windows or not S.sameType(x.inner, y.inner, strict, deep + 1): return false
     if x.unknown or y.unknown: return true
     if x.params.len != y.params.len or x.variadic != y.variadic: return false
     for i in 0 ..< x.params.len:
@@ -212,6 +212,10 @@ proc cast2*(S: Parser, e: CExpr, t: CType, hidden = true): CExpr {.role: math.} 
   if S.sameType(x.typ, t) and (goal.kind != ckPointer or S.sameType(x.typ, t, strict = true)):
     if x.kind == eInt and x.name.len == 0: x.typ = bare(t)
     return x
+  ## 'char' -1 is kept as 255: on the way to a wider number it gets its sign back
+  if charSigned and S.plain(x.typ).word == "cchar" and goal.kind == ckBase and goal.word notin ["cchar", "int8", "uint8", "bool"]:
+    x = S.settle(node(eCast, base("int8"), x))
+    x.hidden = true
   result = node(eCast, bare(t), x)
   result.hidden = hidden
   if goal.kind != ckVoid: result = S.settle(result)

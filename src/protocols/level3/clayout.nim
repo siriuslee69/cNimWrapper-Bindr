@@ -7,7 +7,8 @@
 ##   byte   0    1 2 3   4 5 6 7   8 9 10 11   12 13 14 15
 ##          a    (gap)   b         c (3 bits)  d (30 bits: no room left beside c)
 ##
-## The rules are those of Linux on 64-bit x86 (gcc and clang agree on them).
+## The rules are those of Linux on x86 (gcc and clang agree on them): with 64 bits, or with 32
+## (`wordBytes = 4`), where `long` and addresses take 4 bytes and nothing small needs a step above 4.
 ## A field starts at a multiple of its own alignment; a bit field may not cross
 ## the border of a whole number of its own type; `packed` drops both rules.
 
@@ -18,10 +19,10 @@ import runePragmas
 
 const
   sizes = {"bool": 1, "cchar": 1, "int8": 1, "uint8": 1, "int16": 2, "uint16": 2, "cshort": 2, "cushort": 2,
-    "int32": 4, "uint32": 4, "cint": 4, "cuint": 4, "cfloat": 4, "bindrWchar": 4, "clong": 8, "culong": 8,
-    "clonglong": 8, "culonglong": 8, "int64": 8, "uint64": 8, "int": 8, "uint": 8, "csize_t": 8,
+    "int32": 4, "uint32": 4, "cint": 4, "cuint": 4, "cfloat": 4, "bindrWchar": 4,
+    "clonglong": 8, "culonglong": 8, "int64": 8, "uint64": 8,
     "cdouble": 8, "int128": 16, "uint128": 16}.toTable
-  pointerSize* = 8
+  words = ["clong", "culong", "int", "uint", "csize_t"]
 
 proc plain*(S: Parser, t: CType): CType {.role: parser.} =
   ## The type behind any chain of typedefs.
@@ -60,11 +61,11 @@ proc stepOf*(S: Parser, t: CType): int {.role: math.} =
   let p = S.plain(t)
   case p.kind
   of ckArray: result = S.stepOf(p.inner)
-  of ckVaList: result = 8
+  of ckVaList: result = wordBytes
   of ckVector: result = p.count        ## a vector stands on its own size
   of ckRecord: result = S.layoutOf(p.name).align
   of ckVoid, ckFunction: result = 1
-  else: result = S.bytesOf(p)
+  else: result = (if wordBytes == 4: min(4, S.bytesOf(p)) else: S.bytesOf(p))
 
 func up(n, step: int): int {.role: math.} = (n + step - 1) div step * step
 
@@ -130,11 +131,12 @@ proc bytesOf*(S: Parser, t: CType): int =
   case p.kind
   of ckVoid, ckFunction: result = 1
   of ckBase:
+    if p.name in words: return wordBytes
     if p.name notin sizes: refuse("size of " & p.name)
     result = sizes[p.name]
   of ckEnum: result = S.enumBytes(p.name)
-  of ckPointer: result = pointerSize
-  of ckVaList: result = 24
+  of ckPointer: result = wordBytes
+  of ckVaList: result = (if wordBytes == 4: 4 else: 24)
   of ckVector: result = p.count
   of ckArray: result = (if p.count < 0: 0 else: p.count * S.bytesOf(p.inner))
   of ckRecord: result = S.layoutOf(p.name).size
