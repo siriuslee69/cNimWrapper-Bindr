@@ -33,6 +33,7 @@ type
     mode*: int             ## mode(byte): the width in bytes, whatever the type says
     packed*, forbidden*, noReturn*, used*: bool
     always*, never*: bool                 ## always_inline, noinline
+    gnuInline*: bool                      ## `inline` means what it meant before 1999, see `onlyCopies` in cbody.nim
     align*, vector*: int
     cleanup*, section*, label*, alias*: string    ## label: __asm__("name"), the real name of a function
     weak*: bool
@@ -164,6 +165,7 @@ proc attributes*(S: var Parser) {.role: parser.} =
         of "alias": S.lastAttrs.alias = textOf(S.T[i + 2].text)
         of "always_inline": S.lastAttrs.always = true
         of "noinline": S.lastAttrs.never = true
+        of "gnu_inline": S.lastAttrs.gnuInline = true
         of "noreturn": S.lastAttrs.noReturn = true
         of "weak": S.lastAttrs.weak = true
         of "section":

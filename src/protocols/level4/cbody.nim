@@ -13,7 +13,7 @@
 ## What is not understood raises Refused with the reason; bodyOf hands it on in
 ## `refused`. Nothing is left out silently.
 
-import std/[strutils, tables, options, sequtils, sets]
+import std/[strutils, tables, options, sequtils, sets, unicode]
 import ../types, ../types_tree
 import ../level0/lexer
 import ../level1/constexpr
@@ -392,6 +392,13 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
 proc sizeofExpr(S: var Parser, align: bool): CExpr {.role: parser.} =
   var
     t: CType = nil
+  if not align and S.isAt("(") and S.ahead(1).text == "char" and S.ahead(2).text == "[":
+    ## sizeof(char[n < 0]): a length that is only known while the program runs is the answer itself
+    let back = S.p
+    inc S.p, 3
+    let n = S.expr()
+    if S.known(n).isNone and S.accept("]") and S.accept(")"): return S.cast2(n, tUlong)
+    S.p = back
   if S.isAt("(") and S.startsType(1):
     inc S.p
     t = S.typeName()
@@ -432,10 +439,10 @@ proc wideText(S: var Parser): CExpr {.role: parser.} =
     if S.isWide: inc S.p
     s.add textOf(S.tok.text)
     inc S.p
-  result = CExpr(kind: eList, typ: CType(kind: ckArray, inner: kind, count: s.len + 1), line: S.tok.line)
-  for i, c in s & "\0":
-    if ord(c) > 127: refuse("a wide text with signs outside of ASCII")
-    result.items.add ListItem(first: i, last: i, value: whole(int64(ord(c)), kind))
+  result = CExpr(kind: eList, typ: CType(kind: ckArray, inner: kind, count: s.runeLen + 1), line: S.tok.line)
+  for i, c in s.toRunes & @[Rune(0)]:
+    if int(c) > 0xFFFF and kind.name == "cushort": refuse("a wide text with signs that take two places")
+    result.items.add ListItem(first: i, last: i, value: whole(int64(c), kind))
 
 proc primary(S: var Parser): CExpr {.role: parser.} =
   let t = S.tok
@@ -462,6 +469,13 @@ proc primary(S: var Parser): CExpr {.role: parser.} =
     return
   of tkEnd: refuse("the file ends inside an expression")
   of tkIdent: discard
+  if t.text in ["L", "u", "U"] and S.ahead(1).kind == tkChar:
+    inc S.p
+    let R = textOf(S.tok.text).toRunes
+    if R.len != 1 or (t.text == "u" and int(R[0]) > 0xFFFF): refuse("character " & t.text & S.tok.text)
+    inc S.p
+    return whole(int64(R[0]), (if t.text == "U": base("cuint") elif t.text == "L" and
+      S.U.consts.getOrDefault("__SIZEOF_WCHAR_T__").i != 2: tInt else: base("cushort")))
   if S.isWide:
     ## a wide text lives as long as the program, like every other text
     let y = S.newSym(syGlobal, "wide" & $S.p, nil)
@@ -890,6 +904,7 @@ proc declaration(S: var Parser): seq[CStmt] {.role: parser.} =
         S.C.syms[f.name] = y
       let y = S.C.syms[f.name]
       y.forbidden = y.forbidden or S.lastAttrs.forbidden
+      y.weak = y.weak or S.lastAttrs.weak       ## symbol_get(x) of the kernel: perhaps nobody has it
       if not S.accept(","): break
       continue
     let y = S.newSym(syLocal, f.name, f.typ)
@@ -1156,6 +1171,14 @@ proc keep(old, y: CSym): CSym {.role: truthBuilder.} =
   result.used = old.used or y.used
   result.inlined = old.inlined or y.inlined
 
+func onlyCopies(sp: Specs, a: Attrs): bool {.role: parser.} =
+  ## Is an `inline` routine nothing but copies inside its callers, or also a thing other files can call?
+  ##
+  ##                     static inline    extern inline    inline
+  ##   since 1999        copies           both             copies
+  ##   gnu_inline        copies           copies           both      <- the Linux kernel
+  result = sp.inlined and not (a.gnuInline and not sp.isExtern and not sp.isStatic)
+
 proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuilder.} =
   var
     n: int = 0
@@ -1169,7 +1192,7 @@ proc hookGlobal(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBuil
   y.weak = a.weak
   y.alias = a.alias
   y.used = a.used
-  y.inlined = sp.inlined
+  y.inlined = onlyCopies(sp, a)
   y.align = a.align
   y = keep(S.C.syms.getOrDefault(f.name), y)
   S.C.syms[f.name] = y
@@ -1190,7 +1213,7 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   y.always = a.always
   y.alias = a.alias
   y.used = a.used
-  y.inlined = sp.inlined
+  y.inlined = onlyCopies(sp, a)
   y.never = a.never
   y.section = a.section
   y.label = a.label
@@ -1201,7 +1224,7 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   if not S.isAt("{"): return
   k.typ = f.typ
   k.isExtern = false
-  S.C.bodies[f.name] = Mark(at: S.p, f: f, inlined: sp.inlined)
+  S.C.bodies[f.name] = Mark(at: S.p, f: f, inlined: y.inlined)
   S.skipBalanced("{", "}")
 
 proc hookIsType(S: Parser, name: string): bool {.role: parser.} = not S.isLocalName(name)

@@ -112,3 +112,31 @@ suite "what is refused":
   test "thousands of brackets are refused, not followed to the end of the stack":
     var R = read("int f(int a) { return " & "(".repeat(20000) & "a" & ")".repeat(20000) & "; }")
     check R.bodyOf("f").refused.len > 0
+
+suite "what a whole kernel asked for":
+  # {.testKind: tkRegression, covers: "onlyCopies", pins: "routines other files call were missing from the kernel".}
+  test "inline is a copy or a thing of its own, as gnu_inline says":
+    proc copies(c: string): bool = read(c).symbol("f").inlined
+    check copies("static inline int f(void) { return 1; }")
+    check copies("inline int f(void) { return 1; }")
+    check not copies("inline __attribute__((gnu_inline)) int f(void) { return 1; }")
+    check copies("extern inline __attribute__((gnu_inline)) int f(void) { return 1; }")
+    check copies("static inline __attribute__((gnu_inline)) int f(void) { return 1; }")
+
+  # {.testKind: tkEdgeCase, covers: "primary".}
+  test "one wide character is a number of its own size":
+    let e = given(only("int f(void) { return u'T' + u'Ä'; }"))
+    check read("int a[sizeof(u'T')];").S.plain(read("int a[sizeof(u'T')];").symbol("a").typ).count == 2
+    check e.kind == eBinary or e.kind == eInt
+
+  # {.testKind: tkEdgeCase, covers: "sizeofExpr".}
+  test "sizeof of a length known only later is worked out while the program runs":
+    let e = given(only("unsigned long f(int n) { return sizeof(char[n < 0]); }"))
+    check e.kind == eCast
+    check given(only("unsigned long f(int n) { return sizeof(char[3]); }")).value.i == 3
+
+  # {.testKind: tkRegression, covers: "declaration", pins: "symbol_get of a part that is not built in broke the link".}
+  test "a name made weak inside a routine is weak":
+    var R = read("extern int g(void); int f(void) { extern typeof(g) g __attribute__((weak)); return &g != 0; }")
+    check R.bodyOf("f").refused == ""
+    check R.symbol("g").weak
