@@ -154,6 +154,13 @@ suite "what a whole kernel asked for":
       var R = read(c)
       check R.bodyOf("f").refused == ""
 
+  # {.testKind: tkRegression, covers: "statement", pins: "rt5659.c: a thousand cases in a row were read one inside the other".}
+  test "two thousand cases in a row":
+    var t = "int f(int n) { switch (n) {"
+    for i in 1 .. 2000: t.add " case " & $i & ":"
+    var R = read(t & " return 1; default: return 0; } }")
+    check R.bodyOf("f").refused == ""
+
   # {.testKind: tkEdgeCase, covers: "cast2".}
   test "a plain char has a sign where the C compiler gives it one":
     proc answer(): int64 = known(read("int f(void) { return (char)200; }").S, given(only("int f(void) { return (char)200; }"))).get

@@ -429,6 +429,12 @@ proc blockValue(S: var Parser): CExpr {.role: parser.} =
       ## a block of one value is that value
       if result.body.len == 0: return last
 
+proc isBracketedText(S: Parser): bool {.role: parser.} =
+  ## ("M")  or  ("one" "two")
+  var i = 1
+  while S.ahead(i).kind == tkString: inc i
+  result = S.isAt("(") and i > 1 and S.ahead(i).text == ")"
+
 proc isWide(S: Parser): bool {.role: parser.} = S.tok.text in ["L", "u"] and S.ahead(1).kind == tkString
 
 proc wideText(S: var Parser): CExpr {.role: parser.} =
@@ -732,7 +738,7 @@ proc valueFor(S: var Parser, t: CType): CExpr {.role: parser.} =
   if S.C.held == nil and S.isAt("{"): return S.starting(t)
   if p.kind in {ckRecord, ckArray}:
     if S.C.held == nil:
-      if p.kind == ckArray and S.tok.kind == tkString: return S.starting(t)
+      if p.kind == ckArray and (S.tok.kind == tkString or S.isBracketedText): return S.starting(t)
       S.C.held = S.assignment()
     if S.sameType(S.C.held.typ, t):
       result = S.C.held
@@ -839,6 +845,12 @@ proc fill(S: var Parser, L: CExpr, t: CType, start: int, braced: bool) =
 proc starting(S: var Parser, t: CType): CExpr =
   ## A starting value: { list }, "text" for an array of characters, or a value.
   let p = S.plain(t)
+  if p.kind == ckArray and S.isBracketedText and S.bytesOf(p.inner) == 1:
+    ## char name[10] = ("M");
+    inc S.p
+    result = S.starting(t)
+    S.expect(")")
+    return
   if p.kind == ckArray and (S.tok.kind == tkString or (S.isAt("{") and S.ahead(1).kind == tkString and
       S.bytesOf(p.inner) == 1)):
     let b = S.accept("{")
@@ -1093,7 +1105,16 @@ proc statement(S: var Parser): seq[CStmt] =
       s.last = (if S.accept("..."): S.caseValue() else: s.first)
       S.expect(":")
       if S.isAt("}"): return @[s]
-      return @[s] & S.statement()
+      ## a table of registers is a thousand cases in a row: one after the other, not one inside the other
+      while S.isAt("case"):
+        result.add s
+        s = S.stmt(sCase)
+        inc S.p
+        s.first = S.caseValue()
+        s.last = (if S.accept("..."): S.caseValue() else: s.first)
+        S.expect(":")
+        if S.isAt("}"): return result & s
+      return result & s & S.statement()
     of "default":
       S.p += 1
       S.expect(":")
