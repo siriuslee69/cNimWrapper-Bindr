@@ -1281,6 +1281,10 @@ func isMade(y: CSym, hasBody: bool): bool {.role: parser.} =
   if y.kind == syFunc: return hasBody and (y.wanted or y.used or not (y.isStatic or y.inlined))
   result = y.kind == syGlobal and not y.isExtern and (y.wanted or y.used or not y.isStatic)
 
+iterator allNames*(R: Reading): string =
+  ## Every routine and variable the file has heard of, those of its headers included.
+  for name in R.S.C.syms.keys: yield name
+
 iterator wantedNames*(R: Reading): CSym =
   ## Functions with a body and variables of the file itself, in their order.
   for name, y in R.S.C.syms:
