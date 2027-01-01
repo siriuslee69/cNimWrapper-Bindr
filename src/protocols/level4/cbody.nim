@@ -1313,6 +1313,7 @@ proc hookFunction(S: var Parser, f: CField, sp: Specs, a: Attrs) {.role: truthBu
   S.C.syms[f.name] = k
   if not S.isAt("{"): return
   k.typ = f.typ
+  if S.tok.target.len > 0 and "target(\"" & S.tok.target & "\")" notin k.carried: k.carried.add "target(\"" & S.tok.target & "\")"
   k.isExtern = false
   S.C.bodies[f.name] = Mark(at: S.p, f: f, inlined: y.inlined)
   S.skipBalanced("{", "}")

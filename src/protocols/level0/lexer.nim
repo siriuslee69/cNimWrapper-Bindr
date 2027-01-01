@@ -47,7 +47,24 @@ proc readPack(P: var seq[int], s: string) {.role: truthBuilder.} =
     elif w.len == 0: P[^1] = 0
     elif w.allCharsInSet(Digits): P[^1] = parseInt(w)
 
-proc addLine(L: var seq[Token], s: string, line: int, wanted: bool, pack: int = 0) {.role: parser.} =
+proc readTarget(P: var seq[string], s: string) {.role: truthBuilder.} =
+  ## #pragma GCC push_options   GCC target("avx2")   GCC pop_options
+  ## P: the instructions allowed on top of the compiler's switches, the live ones last
+  let w = s["#pragma".len .. ^1].strip
+  if not w.startsWith("GCC "): return
+  let what = w["GCC ".len .. ^1].strip
+  if what.startsWith("push_options"): P.add P[^1]
+  elif what.startsWith("pop_options"):
+    if P.len > 1: P.setLen(P.len - 1)
+  elif what.startsWith("reset_options"): P[^1] = ""
+  elif what.startsWith("target"):
+    var i = 1
+    for part in what.split('"'):
+      ## every second piece stands between quotes
+      if i mod 2 == 0: P[^1].add (if P[^1].len > 0: "," else: "") & part
+      inc i
+
+proc addLine(L: var seq[Token], s: string, line: int, wanted: bool, pack: int = 0, target = "") {.role: parser.} =
   var
     i, j: int = 0
     kind: TokenKind = tkPunct
@@ -74,7 +91,7 @@ proc addLine(L: var seq[Token], s: string, line: int, wanted: bool, pack: int = 
     else:
       if s.continuesWith(threeDots, i): j = i + 3
       elif i + 1 < s.len and s[i .. i + 1] in pairs: j = i + 2
-    L.add Token(kind: kind, text: s[i ..< j], wanted: wanted, line: line, pack: pack)
+    L.add Token(kind: kind, text: s[i ..< j], wanted: wanted, line: line, pack: pack, target: target)
     i = j
 
 proc tokenize*(s: string): seq[Token] {.role: parser.} =
@@ -109,6 +126,7 @@ proc lex*(text: string, isWanted: proc(file: string): bool): Lexed {.role: parse
   ## text: output of the C preprocessor. isWanted: is this file ours?
   var
     packs: seq[int] = @[0]
+    targets: seq[string] = @[""]
     wanted: bool = false
     line: int = 0
     marker: tuple[ok: bool, file: string, line: int] = (false, "", 0)
@@ -116,9 +134,10 @@ proc lex*(text: string, isWanted: proc(file: string): bool): Lexed {.role: parse
     inc line
     if s.len == 0: continue
     if s[0] != '#':
-      addLine(result.tokens, s, line, wanted, packs[^1])
+      addLine(result.tokens, s, line, wanted, packs[^1], targets[^1])
     elif s.startsWith("#pragma"):
       readPack(packs, s)
+      readTarget(targets, s)
     elif s.startsWith("#define "):
       readDefine(result, s, wanted)
     elif s.startsWith("#undef "):

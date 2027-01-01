@@ -25,6 +25,7 @@ type
     wanted*: bool          ## from a header we were asked to wrap (not a system one)
     line*: int
     pack*: int             ## the number of the last `#pragma pack(1)` above it; 0: none
+    target*: string        ## the instructions `#pragma GCC target("avx2")` allows here
 
   Macro* {.role: rawData.} = object
     ## One `#define` that is still alive at the end of the header.
