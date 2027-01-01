@@ -912,6 +912,8 @@ proc declaration(S: var Parser): seq[CStmt] {.role: parser.} =
     y.cleanup = S.lastAttrs.cleanup
     y.align = S.lastAttrs.align
     y.section = S.lastAttrs.section
+    y.label = S.lastAttrs.label
+    y.isRegister = y.label.len > 0 and not y.isStatic      ## register long x asm("rax"): x lives in rax and nowhere else
     d.sym = y
     if sp.isAuto:
       S.expect("=")

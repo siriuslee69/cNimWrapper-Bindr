@@ -140,3 +140,10 @@ suite "what a whole kernel asked for":
     var R = read("extern int g(void); int f(void) { extern typeof(g) g __attribute__((weak)); return &g != 0; }")
     check R.bodyOf("f").refused == ""
     check R.symbol("g").weak
+
+  # {.testKind: tkRegression, covers: "declaration", pins: "put_user stored into a random register: the first program crashed".}
+  test "a variable that lives in one certain register keeps it":
+    let L = only("long f(long a) { register long x asm(\"rax\") = a; register long y = a; static long z; return x + y + z; }").body
+    check L[0].sym.isRegister and L[0].sym.label == "rax"
+    check not L[1].sym.isRegister
+    check not L[2].sym.isRegister
