@@ -145,6 +145,14 @@ suite "what a whole kernel asked for":
     check R.S.bytesOf(R.symbol("f").typ) == 20
     check R.S.stepOf(R.symbol("f").typ) == 4
     check R.S.bytesOf(R.symbol("g").typ) == 8
+    let Q = read("struct s { int a; unsigned long long b : 1, c : 62; int d; }; struct s f;")
+    check Q.S.bytesOf(Q.symbol("f").typ) == 16
+
+  # {.testKind: tkRegression, covers: "declSpecs", pins: "trusted_tpm2.c calls a variable bool".}
+  test "a variable may be called bool":
+    for c in ["int f(void) { unsigned char bool[3], *w = bool; return sizeof(bool) + (w - bool); }", "int f(void) { bool b = 1; return (bool)b; }"]:
+      var R = read(c)
+      check R.bodyOf("f").refused == ""
 
   # {.testKind: tkEdgeCase, covers: "cast2".}
   test "a plain char has a sign where the C compiler gives it one":

@@ -433,6 +433,9 @@ proc declSpecs*(S: var Parser, hint: string): Specs =
     elif t in ["volatile", "__volatile__"]: result.isVolatile = true
     elif t == "__auto_type" and S.H.typeOf != nil: result.isAuto = true
     elif t in qualifiers: discard
+    elif t == "bool" and (W.len > 0 or result.typ != nil or S.H.isType != nil and not S.H.isType(S, t)):
+      ## `bool` is a word of a header, not of C: `unsigned char bool[3]` is allowed
+      break
     elif t in baseWords: W.add t
     elif t in ["struct", "union"]:
       if result.typ != nil or W.len > 0: break

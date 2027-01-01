@@ -89,7 +89,10 @@ proc places*(S: Parser, D: Decl): Layout {.role: math.} =
       continue
     if f.bits > 0:
       wide = S.bytesOf(f.typ) * 8
-      if not (D.packed or f.packed or D.pack > 0) and at div wide != (at + f.bits - 1) div wide: at = up(at, wide)
+      ## a number of 64 bits may begin at every fourth byte where an address takes 32
+      a = min(wide, S.stepOf(f.typ) * 8)
+      if not (D.packed or f.packed or D.pack > 0) and (at mod a + f.bits + a - 1) div a > wide div a: at = up(at, a)
+      a = S.fieldStep(D, f)
       result.P.add Place(byte: at div 8, bit: at mod 8)
       at += f.bits
     else:

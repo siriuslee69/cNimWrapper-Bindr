@@ -96,6 +96,7 @@ proc startsType(S: Parser, at = 0): bool {.role: parser.} =
   let t = S.ahead(at)
   if t.kind != tkIdent: return false
   if t.text in ["struct", "union", "enum", "typedef", "__builtin_va_list", "va_list"]: return true
+  if t.text == "bool" and S.isLocalName(t.text): return false
   if t.text in baseWords or t.text in typeofWords: return true
   if t.text in qualifiers: return true
   if t.text in ["__attribute__", "__attribute"]: return S.ahead(at + 1).text == "("
