@@ -275,6 +275,11 @@ proc hasEffect(e: CExpr): bool {.role: parser.} =
   for k in e.kids:
     if hasEffect(k): return true
 
+func knownText(e: CExpr): CExpr {.role: parser.} =
+  ## The text itself, when e is one: `"abc"`, or its address.
+  if e.kind == eText: result = e
+  elif e.kind == eDecay and e.kids[0].kind == eText: result = e.kids[0]
+
 proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
   ## The functions the compiler has inside. `name` comes without __builtin_.
   var
@@ -304,7 +309,7 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
   A = S.arguments()
   case name
   of "constant_p":
-    return whole(int64(A[0].kind == eText or (A[0].kind == eDecay and A[0].kids[0].kind == eText) or S.known(A[0]).isSome), tInt)
+    return whole(int64(A[0].knownText != nil or S.known(A[0]).isSome), tInt)
   of "choose_expr":
     let v = S.known(A[0])
     if v.isNone: refuse("__builtin_choose_expr on something unknown")
@@ -334,9 +339,9 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
       A[1] = S.cast2(A[1], (if name in ["memset", "strchr", "strrchr", "memchr"]: tInt elif name[0] == 'm': tVoidPtr else: pointerTo(tChar)))
       if A.len > 2: A[2] = S.cast2(A[2], tUlong)
       result = node(eBuiltin, A[0].typ, A)
-    elif name == "strlen" and A[0].kind == eDecay and A[0].kids[0].kind == eText:
+    elif name == "strlen" and A[0].knownText != nil:
       ## a known text has a known length: the kernel chooses its checks by that
-      return whole(int64((A[0].kids[0].value.s & "\0").find('\0')), tUlong)
+      return whole(int64((A[0].knownText.value.s & "\0").find('\0')), tUlong)
     elif name in plainBuiltins:
       for i in 0 ..< A.len:
         if name in argBits: A[i] = S.cast2(A[i], base(argBits[name]))
