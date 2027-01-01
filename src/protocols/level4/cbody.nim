@@ -738,7 +738,7 @@ proc valueFor(S: var Parser, t: CType): CExpr {.role: parser.} =
   if S.C.held == nil and S.isAt("{"): return S.starting(t)
   if p.kind in {ckRecord, ckArray}:
     if S.C.held == nil:
-      if p.kind == ckArray and (S.tok.kind == tkString or S.isBracketedText): return S.starting(t)
+      if p.kind == ckArray and (S.tok.kind == tkString or S.isBracketedText or S.isWide): return S.starting(t)
       S.C.held = S.assignment()
     if S.sameType(S.C.held.typ, t):
       result = S.C.held
