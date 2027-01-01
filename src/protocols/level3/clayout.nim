@@ -12,7 +12,7 @@
 ## A field starts at a multiple of its own alignment; a bit field may not cross
 ## the border of a whole number of its own type; `packed` drops both rules.
 
-import std/tables
+import std/[tables, strutils]
 import ../types
 import ../level2/cparse
 import runePragmas
@@ -62,7 +62,7 @@ proc stepOf*(S: Parser, t: CType): int {.role: math.} =
   case p.kind
   of ckArray: result = S.stepOf(p.inner)
   of ckVaList: result = wordBytes
-  of ckVector: result = p.count        ## a vector stands on its own size
+  of ckVector: result = (if p.name.len > 0: parseInt(p.name) else: p.count)        ## a vector stands on its own size
   of ckRecord: result = S.layoutOf(p.name).align
   of ckVoid, ckFunction: result = 1
   else: result = (if wordBytes == 4: min(4, S.bytesOf(p)) else: S.bytesOf(p))

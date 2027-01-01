@@ -12,7 +12,7 @@
 ## Every such change is written into the tree as a hidden eCast. Constants are
 ## worked out right away.
 
-import std/[strutils, tables, options]
+import std/[strutils, tables, options, math]
 import ../types, ../types_tree
 import ../level1/constexpr
 import ../level2/cparse
@@ -47,6 +47,8 @@ proc isWhole*(S: Parser, t: CType): bool =
   let p = S.plain(t)
   result = p.kind == ckEnum or (p.kind == ckBase and p.name notin floats)
 
+proc isVector*(S: Parser, t: CType): bool = S.plain(t).kind == ckVector
+
 proc enumSigned(S: Parser, name: string): bool {.role: parser.} =
   let i = S.index.getOrDefault($dkEnum & name, -1)
   if i < 0: return false
@@ -72,7 +74,7 @@ proc sameType*(S: Parser, a, b: CType, strict = false, deep = 0): bool {.role: p
   of ckBase: result = x.word == y.word
   of ckRecord, ckEnum: result = x.name == y.name
   of ckPointer: result = S.sameType(x.inner, y.inner, strict, deep + 1)
-  of ckArray, ckVector: result = (x.count == y.count or x.count < 0 or y.count < 0) and
+  of ckArray, ckVector: result = x.name == y.name and (x.count == y.count or x.count < 0 or y.count < 0) and
     S.sameType(x.inner, y.inner, strict, deep + 1)
   of ckFunction:
     if x.windows != y.windows or not S.sameType(x.inner, y.inner, strict, deep + 1): return false
@@ -120,6 +122,28 @@ proc asConst(S: Parser, e: CExpr): ConstValue {.role: helper.} =
   ## The form `combine` works with: 32 or 64 bits, signed or not.
   ConstValue(kind: (if S.isSigned(e.typ): cvInt else: cvUint), i: e.value.i, bits: (if S.bytesOf(e.typ) > 4: 64 else: 32))
 
+proc knownFloat(S: Parser, e: CExpr): Option[float] {.role: math.} =
+  ## A number with a point that is written down, perhaps cut to a `float` on the way.
+  if e.kind == eFloat: return some(if S.plain(e.typ).name == "cfloat": float(float32(e.value.f)) else: e.value.f)
+  if e.kind != eCast or not S.isFloat(e.typ): return
+  result = S.knownFloat(e.kids[0])
+  if result.isSome and S.plain(e.typ).name == "cfloat": result = some(float(float32(result.get)))
+
+proc wholeOf(S: Parser, f: float, t: CType): int64 {.role: math.} =
+  ## (int)2.9 is 2. C leaves open what (int)1e20 is. gcc leaves it to the processor, and x86 answers with the lowest
+  ## number of the register it converts in: 32 bits for an int and less, 64 for everything larger.
+  const
+    lowest = low(int64)
+    edge = 9223372036854775808.0      ## 2 to the power of 63
+  let size = S.bytesOf(t)
+  if S.plain(t).name == "bool": return int64(f != 0.0)
+  if size < 4 or (size == 4 and S.isSigned(t)):
+    if trunc(f) < -2147483648.0 or trunc(f) > 2147483647.0 or f.isNaN: return S.fits(-2147483648, t)
+  elif size == 8 and not S.isSigned(t) and f >= edge:
+    return (if f - edge >= edge: 0'i64 else: int64(f - edge) xor lowest)
+  if f.isNaN or f < -edge or f >= edge: return S.fits(lowest, t)
+  result = S.fits(int64(f), t)
+
 proc known*(S: Parser, e: CExpr): Option[int64] {.role: math.} =
   ## The value of a constant expression.
   var
@@ -129,7 +153,8 @@ proc known*(S: Parser, e: CExpr): Option[int64] {.role: math.} =
   of eCast:
     if not S.isWhole(e.typ) and not S.isPtr(e.typ): return
     if S.isFloat(e.kids[0].typ):
-      if e.kids[0].kind == eFloat: return some(S.fits(int64(e.kids[0].value.f), e.typ))
+      let f = S.knownFloat(e.kids[0])
+      if f.isSome: return some(S.wholeOf(f.get, e.typ))
       return
     a = S.known(e.kids[0])
     if a.isSome: return some(if S.isPtr(e.typ): a.get else: S.fits(a.get, e.typ))
@@ -209,6 +234,11 @@ proc cast2*(S: Parser, e: CExpr, t: CType, hidden = true): CExpr {.role: math.} 
     if S.sameType(x.typ, t): return x
     if goal.isUnion: return node(eCast, bare(t), x)
     refuse("a cast to struct " & goal.name)
+  if (goal.kind == ckVector or S.isVector(x.typ)) and goal.kind != ckVoid:
+    ## the bits stay, only their meaning changes
+    if S.sameType(x.typ, t): return x
+    if S.bytesOf(goal) != S.bytesOf(x.typ): refuse("a cast between a vector and something of another size")
+    return node(eCast, bare(t), x)
   if S.sameType(x.typ, t) and (goal.kind != ckPointer or S.sameType(x.typ, t, strict = true)):
     if x.kind == eInt and x.name.len == 0: x.typ = bare(t)
     return x
@@ -259,6 +289,31 @@ proc meet*(S: Parser, a, b: CType): CType {.role: math.} =
   ## clonglong and culong are equally wide: the unsigned form of the higher one
   result = base(if rank(S.plain(hi).word) == 3: "culonglong" else: "culong")
 
+proc lanes*(S: Parser, t: CType): int {.role: math.} =
+  ## How many numbers stand side by side in a vector.
+  let p = S.plain(t)
+  result = p.count div S.bytesOf(p.inner)
+
+proc maskOf(S: Parser, t: CType): CType {.role: math.} =
+  ## a < b of two vectors: a vector of whole numbers as wide, -1 for yes and 0 for no
+  let p = S.plain(t)
+  result = CType(kind: ckVector, count: p.count, inner: base(case S.bytesOf(p.inner)
+    of 1: "int8"
+    of 2: "cshort"
+    of 4: "cint"
+    else: "clonglong"))
+
+proc side*(S: Parser, e: CExpr, v: CType): CExpr {.role: math.} =
+  ## One side of an operation with vectors of type v: a vector as it is, a single number in the type of its neighbours
+  result = (if S.isVector(e.typ): e else: S.cast2(e, S.plain(v).inner))
+
+proc onVectors(S: Parser, op: string, a, b: CExpr): CExpr {.role: math.} =
+  ## Every pair on its own: {1, 2} + {10, 20} = {11, 22}, and {1, 2} * 3 = {3, 6}
+  if op in ["&&", "||"]: refuse(op & " of vectors")
+  let v = (if S.isVector(a.typ): a.typ else: b.typ)
+  result = node(eBinary, (if op in ["==", "!=", "<", ">", "<=", ">="]: S.maskOf(v) else: bare(v)), S.side(a, v), S.side(b, v))
+  result.op = op
+
 proc binary*(S: Parser, op: string, a0, b0: CExpr): CExpr {.role: math.} =
   var
     a: CExpr = S.promote(a0)
@@ -266,6 +321,7 @@ proc binary*(S: Parser, op: string, a0, b0: CExpr): CExpr {.role: math.} =
     t: CType = nil
   let pa = S.isPtr(a.typ)
   let pb = S.isPtr(b.typ)
+  if S.isVector(a.typ) or S.isVector(b.typ): return S.onVectors(op, a, b)
   if op in ["&&", "||"]:
     result = node(eLogic, tInt, a, b)
     result.op = op

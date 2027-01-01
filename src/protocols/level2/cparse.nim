@@ -599,9 +599,11 @@ proc widthType(t: CType, bytes: int): CType {.role: helper.} =
   if t.kind != ckBase: return t
   result = base(if t.name[0] in {'u'} or t.name in ["cuint", "cushort", "culong", "culonglong", "cuchar"]: above[i] else: plain[i])
 
-proc vectorType(t: CType, bytes: int): CType {.role: helper.} =
+proc vectorType(t: CType, bytes, align: int): CType {.role: helper.} =
   ## `typedef float __m128 __attribute__((vector_size(16)))`
+  ## name: "1" when it may stand at any address, as __m128_u does; "" when at a multiple of its size
   result = CType(kind: ckVector, inner: t, count: bytes)
+  if align in 1 ..< bytes: result.name = $align
 
 proc external(S: var Parser) {.role: orchestrator.} =
   ## One declaration at file level.
@@ -636,7 +638,7 @@ proc external(S: var Parser) {.role: orchestrator.} =
     if S.lastAttrs.windows: f.typ = S.calledAsWindows(f.typ)
     if f.name.len == 0: refuse("declaration without a name")
     if sp.typedefd:
-      if S.lastAttrs.vector > 0: f.typ = vectorType(f.typ, S.lastAttrs.vector)
+      if S.lastAttrs.vector > 0: f.typ = vectorType(f.typ, S.lastAttrs.vector, S.lastAttrs.align)
       if S.lastAttrs.mode > 0: f.typ = widthType(f.typ, S.lastAttrs.mode)
       if f.name in wellKnown and not (f.name == "wchar_t" and S.H.function != nil): f.typ = base(wellKnown[f.name])
       S.typedefs[f.name] = f.typ

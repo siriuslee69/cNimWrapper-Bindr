@@ -19,6 +19,7 @@ import ../level0/lexer
 import ../level1/constexpr
 import ../level2/cparse
 import ../level3/[clayout, cexpr]
+import ./x86_builtins
 import runePragmas
 
 type
@@ -177,11 +178,23 @@ proc counterOf*(S: Parser, e: CExpr): CExpr {.role: parser.} =
     while base.kind == eField and S.fieldPath(S.record(S.plain(base.typ).name), f.counted).len == 0: base = base.kids[0]
     if S.fieldPath(S.record(S.plain(base.typ).name), f.counted).len > 0: return S.field(base, f.counted)
 
-proc index(S: Parser, a, b: CExpr): CExpr {.role: math.} =
+proc asArray(S: var Parser, e: CExpr): CExpr {.role: math.} =
+  ## v[2] of a vector: its numbers stand in memory as those of an array do
+  let row = CType(kind: ckArray, inner: S.plain(e.typ).inner, count: S.lanes(e.typ))
+  if e.kind in {eVar, eField, eIndex, eDeref, eList}: return S.deref(node(eCast, pointerTo(within(row, e.typ)), S.address(e)))
+  ## a value without an address gets a place first
+  let y = S.newSym(syLocal, "lanes", bare(e.typ))
+  y.init = e
+  result = node(eBlock, pointerTo(row), node(eCast, pointerTo(row), node(eAddr, pointerTo(y.typ), CExpr(kind: eVar, typ: y.typ, sym: y, line: e.line))))
+  result.body = @[CStmt(kind: sDecl, sym: y, line: e.line)]
+  result = S.deref(result)
+
+proc index(S: var Parser, a, b: CExpr): CExpr {.role: math.} =
   var
     x: CExpr = a
     i: CExpr = b
   if S.isWhole(x.typ): swap(x, i)
+  if S.isVector(x.typ): x = S.asArray(x)
   let t = S.plain(x.typ)
   if t.kind notin {ckArray, ckPointer}: refuse("[] on something that is no array")
   result = node(eIndex, (if t.kind == ckArray: within(t.inner, x.typ) else: t.inner), x, S.promote(i))
@@ -300,10 +313,29 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
     let t = S.typeName()
     S.expect(")")
     return node(eVaArg, t, A)
+  of "convertvector":
+    ## {1, 2} -> {1.0, 2.0}
+    S.expect("(")
+    A.add S.assignment()
+    S.expect(",")
+    let t = S.typeName()
+    S.expect(")")
+    result = node(eBuiltin, t, A)
+    result.name = name
+    return
   of "has_attribute":
     dec S.p, 0
     S.skipBalanced("(", ")")
     return whole(0, tInt)
+  of "cpu_supports", "cpu_is":
+    ## what the machine can do is asked while the program runs; the question is a text
+    S.expect("(")
+    A.add S.assignment().knownText
+    S.expect(")")
+    if A[0] == nil: refuse("__builtin_" & name & " without a text")
+    result = node(eBuiltin, tInt, A)
+    result.name = name
+    return
   else: discard
   S.expect("(")
   A = S.arguments()
@@ -370,6 +402,17 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
       result = node(eBuiltin, tBool, A)
       result.name = name[1 .. 3] & "_overflow"
       return
+    elif name.startsWith("ia32_"):
+      let t = x86Type(name["ia32_".len .. ^1])
+      if t == nil or t.params.len != A.len: refuse("__builtin_" & name)
+      for i in 0 ..< A.len: A[i] = S.cast2(A[i], t.params[i].typ)
+      result = node(eBuiltin, t.inner, A)
+      result.ofType = t
+    elif name in ["shuffle", "shufflevector"]:
+      ## which numbers go where; the C compiler finds the instruction
+      if not S.isVector(A[0].typ): refuse("__builtin_" & name)
+      let n = (if name == "shuffle": S.lanes(A[0].typ) else: A.len - 2)
+      result = node(eBuiltin, CType(kind: ckVector, inner: S.plain(A[0].typ).inner, count: n * S.bytesOf(S.plain(A[0].typ).inner)), A)
     else: refuse("__builtin_" & name)
   result.name = name
   if A.len == 1 and S.known(A[0]).isSome:
@@ -662,7 +705,7 @@ proc conditional(S: var Parser): CExpr {.role: parser.} =
     if not (ny or nn): t = yes.typ
   elif py: t = yes.typ
   elif pn: t = no.typ
-  elif S.plain(yes.typ).kind == ckRecord: t = yes.typ
+  elif S.plain(yes.typ).kind in {ckRecord, ckVector}: t = yes.typ
   else: t = S.meet(S.promote(yes).typ, S.promote(no).typ)
   let v = S.known(q)
   if t.kind != ckVoid:
@@ -697,6 +740,9 @@ proc assignment*(S: var Parser): CExpr =
   elif S.isPtr(a.typ):
     result.midType = bare(a.typ)
     result.kids[1] = S.cast2(S.promote(r), tLong)
+  elif S.isVector(a.typ):
+    result.midType = bare(a.typ)
+    result.kids[1] = S.side(r, a.typ)
   else:
     let x = S.promote(a)
     let y = S.promote(r)
@@ -813,6 +859,9 @@ proc list(S: var Parser, t: CType, braced: bool): CExpr =
   result = CExpr(kind: eList, typ: bare(t), line: S.tok.line)
   if p.kind in {ckRecord, ckArray}:
     S.fill(result, t, 0, braced)
+    return
+  if p.kind == ckVector:
+    S.fill(result, CType(kind: ckArray, inner: p.inner, count: S.lanes(p)), 0, braced)
     return
   ## { 5 } for a plain number
   result = S.valueFor(t)
