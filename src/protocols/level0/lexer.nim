@@ -64,7 +64,7 @@ proc addLine(L: var seq[Token], s: string, line: int, wanted: bool, pack: int = 
     of '0'..'9':
       kind = tkNumber
       while j < s.len and (s[j] in IdentChars + {'.'} or
-          (s[j] in {'+', '-'} and s[j - 1] in {'e', 'E', 'p', 'P'} and not s[i ..< j].startsWith("0x"))): inc j
+          (s[j] in {'+', '-'} and (s[j - 1] in {'p', 'P'} or s[j - 1] in {'e', 'E'} and not s[i ..< j].toLowerAscii.startsWith("0x")))): inc j
     of '"':
       kind = tkString
       j = quotedEnd(s, i)

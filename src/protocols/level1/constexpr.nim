@@ -8,7 +8,7 @@
 ## binds). Anything it does not know gives cvNone: the constant is left out and
 ## listed as skipped. It is never guessed.
 
-import std/[strutils, tables]
+import std/[strutils, tables, math]
 import ../types
 import ../level0/lexer
 import runePragmas
@@ -32,6 +32,16 @@ const
 
 func intConst*(v: int64, bits: int = 32): ConstValue = ConstValue(kind: cvInt, i: v, bits: bits)
 
+func hexFloat(t: string): ConstValue {.role: parser.} =
+  ## 0x1.8p3 = (1 + 8/16) * 2^3 = 12
+  let at = t.find('p')
+  let dot = t.find('.')
+  let digits = t[2 ..< at].replace(".", "")
+  let behind = (if dot < 0: 0 else: at - dot - 1)
+  try: result = ConstValue(kind: cvFloat, bits: 64,
+    f: float(fromHex[BiggestUInt](digits)) * pow(2.0, float(parseInt(t[at + 1 .. ^1].strip(chars = {'f', 'l', '+'})) - 4 * behind)))
+  except ValueError: discard
+
 proc number*(s: string): ConstValue {.role: parser.} =
   ## 12  0x1F  010  0b11  1.5f  4U  5ULL
   var
@@ -39,6 +49,7 @@ proc number*(s: string): ConstValue {.role: parser.} =
     unsigned: bool = false
     long: bool = false
     v: BiggestUInt = 0
+  if t.startsWith("0x") and 'p' in t: return t.hexFloat
   if not t.startsWith("0x") and ('.' in t or 'e' in t):
     t = t.strip(leading = false, chars = {'f', 'l'})
     if t.endsWith("."): t.add '0'

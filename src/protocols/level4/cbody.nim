@@ -54,10 +54,10 @@ const
   ## builtin -> type of its result; the arguments keep their promoted types
   plainBuiltins = {"ctz": "cint", "ctzl": "cint", "ctzll": "cint", "clz": "cint", "clzl": "cint", "clzll": "cint",
     "ffs": "cint", "ffsl": "cint", "ffsll": "cint", "popcount": "cint", "popcountl": "cint", "popcountll": "cint",
-    "parityl": "cint", "parity": "cint", "bswap16": "uint16", "bswap32": "uint32", "bswap64": "culonglong",
+    "parityl": "cint", "parity": "cint", "parityll": "cint", "bswap16": "uint16", "bswap32": "uint32", "bswap64": "culonglong",
     "strlen": "culong", "strcmp": "cint", "strncmp": "cint", "memcmp": "cint", "abs": "cint", "labs": "clong"}.toTable
   argBits = {"ctz": "cuint", "clz": "cuint", "popcount": "cuint", "parity": "cuint", "ctzl": "culong", "clzl": "culong",
-    "popcountl": "culong", "parityl": "culong", "ctzll": "culonglong", "clzll": "culonglong", "popcountll": "culonglong",
+    "popcountl": "culong", "parityl": "culong", "parityll": "culonglong", "ctzll": "culonglong", "clzll": "culonglong", "popcountll": "culonglong",
     "ffs": "cint", "ffsl": "clong", "ffsll": "clonglong", "bswap16": "uint16", "bswap32": "uint32",
     "bswap64": "culonglong", "abs": "cint", "labs": "clong"}.toTable
   memoryBuiltins = ["memcpy", "memmove", "memset", "strcpy", "strncpy", "strchr", "strcat", "strncat", "memchr", "strrchr",
