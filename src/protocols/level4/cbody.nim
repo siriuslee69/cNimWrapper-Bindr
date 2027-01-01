@@ -341,7 +341,12 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
   A = S.arguments()
   case name
   of "constant_p":
-    return whole(int64(A[0].knownText != nil or S.known(A[0]).isSome), tInt)
+    if A[0].knownText != nil or S.known(A[0]).isSome: return whole(1, tInt)
+    if hasEffect(A[0]): return whole(0, tInt)
+    ## what we do not know, the C compiler may find out once the routine stands in its caller
+    result = node(eBuiltin, tInt, A)
+    result.name = name
+    return
   of "choose_expr":
     let v = S.known(A[0])
     if v.isNone: refuse("__builtin_choose_expr on something unknown")
