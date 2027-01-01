@@ -383,6 +383,21 @@ proc recordSpec(S: var Parser, hint: string): CType {.role: parser.} =
   S.lastAttrs = before
   putDecl(S, D)
 
+func sharedType(V: var seq[tuple[name: string, value: ConstValue]]) {.role: truthBuilder.} =
+  ## enum { A = 16, B = 0xfe80000000000000 }   Every name is an int while every value fits into one. As soon as one value does not,
+  ## ALL names get the type of the enum, A too:  x < A  then compares without a sign.
+  var
+    below, above, wide: bool = false
+  for v in V:
+    let isBig = v.value.kind == cvUint and v.value.i < 0
+    below = below or (v.value.i < 0 and not isBig)
+    above = above or isBig or v.value.i > int64(high(int32))
+    wide = wide or isBig or v.value.i > int64(high(uint32)) or v.value.i < int64(low(int32))
+  let needsMore = above or wide
+  for v in V.mitems:
+    v.value.kind = (if needsMore and not below: cvUint else: cvInt)
+    v.value.bits = (if wide or (above and below): 64 else: 32)
+
 proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
   ## enum Tag { A, B = 4, C }
   var
@@ -415,6 +430,8 @@ proc enumSpec(S: var Parser, hint: string): CType {.role: parser.} =
     S.U.consts[name] = next
     next.i += 1
     if not S.accept(",") and not S.isAt("}"): refuse("enum " & D.name)
+  sharedType(D.values)
+  for v in D.values: S.U.consts[v.name] = v.value
   D.complete = true
   S.attributes()
   D.packed = S.lastAttrs.packed

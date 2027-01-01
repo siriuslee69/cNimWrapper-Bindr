@@ -566,8 +566,7 @@ proc primary(S: var Parser): CExpr {.role: parser.} =
     return CExpr(kind: (if y.kind == syFunc: eFunc else: eVar), typ: y.typ, sym: y, line: t.line)
   let v = S.U.consts[t.text]
   if v.kind notin {cvInt, cvUint}: refuse("value of " & t.text)
-  result = whole(v.i, (if v.i >= low(int32) and v.i <= high(int32): tInt elif v.i >= 0 and v.i <= int64(high(uint32)): tUint
-    else: tLong), t.line)
+  result = whole(v.i, (if v.bits == 64: (if v.kind == cvUint: tULong else: tLong) elif v.kind == cvUint: tUint else: tInt), t.line)
   result.name = t.text
 
 proc step(S: Parser, op: string, e: CExpr, prefix: bool): CExpr {.role: helper.} =
