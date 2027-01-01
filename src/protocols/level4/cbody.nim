@@ -334,6 +334,9 @@ proc builtin(S: var Parser, name: string): CExpr {.role: parser.} =
       A[1] = S.cast2(A[1], (if name in ["memset", "strchr", "strrchr", "memchr"]: tInt elif name[0] == 'm': tVoidPtr else: pointerTo(tChar)))
       if A.len > 2: A[2] = S.cast2(A[2], tUlong)
       result = node(eBuiltin, A[0].typ, A)
+    elif name == "strlen" and A[0].kind == eDecay and A[0].kids[0].kind == eText:
+      ## a known text has a known length: the kernel chooses its checks by that
+      return whole(int64((A[0].kids[0].value.s & "\0").find('\0')), tUlong)
     elif name in plainBuiltins:
       for i in 0 ..< A.len:
         if name in argBits: A[i] = S.cast2(A[i], base(argBits[name]))

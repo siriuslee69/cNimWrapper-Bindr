@@ -155,6 +155,12 @@ suite "what a whole kernel asked for":
       var R = read(c)
       check R.bodyOf("f").refused == ""
 
+  # {.testKind: tkRegression, covers: "builtin", pins: "fortify_kunit.c: the length of a known text is a constant".}
+  test "the length of a known text is known":
+    for (c, n) in [("__builtin_strlen(\"88888888\")", 8), ("__builtin_strlen(\"\")", 0), ("__builtin_strlen(\"ab\\0cd\")", 2)]:
+      let f = "int f(void) { return " & c & "; }"
+      check read(f).S.known(given(only(f))).get == n
+
   # {.testKind: tkRegression, covers: "statement", pins: "rt5659.c: a thousand cases in a row were read one inside the other".}
   test "two thousand cases in a row":
     var t = "int f(int n) { switch (n) {"
