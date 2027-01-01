@@ -30,6 +30,7 @@ type
 
   Ctx {.role: truthState.} = ref object of RootObj
     scopes: seq[Table[string, CSym]]
+    near: seq[string]               ## labels said to belong to one block: __label__ here;
     places: seq[string]             ## labels whose address is taken; the first one has number 1
     waiting: seq[CStmt]             ## every `goto *p` of this function
     syms: OrderedTable[string, CSym]
@@ -655,6 +656,10 @@ proc unary(S: var Parser): CExpr =
     ## the address of a label: labels are numbered, and `goto *p` asks for the number (see computedGoto)
     inc S.p
     if S.tok.kind != tkIdent: refuse("&& in front of " & S.tok.text)
+    if S.tok.text in S.C.near:
+      ## ({ __label__ here; here: barrier(); &&here; }): nobody jumps there, the address itself is wanted (it is shown to people)
+      inc S.p
+      return CExpr(kind: eBuiltin, name: "this_place", typ: tVoidPtr, line: t.line)
     var n = S.C.places.find(S.tok.text)
     if n < 0:
       n = S.C.places.len
@@ -960,7 +965,9 @@ proc declaration(S: var Parser): seq[CStmt] {.role: parser.} =
   ## int a = 1, *b;   inside a function
   S.lastAttrs = Attrs()
   if S.accept("__label__"):
-    while not S.accept(";"): inc S.p
+    while not S.accept(";"):
+      if S.tok.kind == tkIdent: S.C.near.add S.tok.text
+      inc S.p
     return
   let sp = S.declSpecs(S.C.fn & "_")
   let outer = S.lastAttrs
@@ -1367,6 +1374,7 @@ proc bodyOf*(R: var Reading, name: string): FnBody {.role: orchestrator.} =
   let c = Ctx(R.S.ctx)
   c.fn = name
   c.places = @[]
+  c.near = @[]
   c.waiting = @[]
   c.held = nil
   c.result = m.f.typ.inner
